@@ -6,9 +6,8 @@
 
 from ..parse.calibration import BANDPASS_KEY, DELAY_KEY, GAIN_KEY, CalibrationConfig
 from .jones import JonesAxes, JonesMatrix
-from .terms.bandpass import build_bandpass
 from .terms.delay import build_delay
-from .terms.gain import build_gain
+from .terms.gain import build_bandpass, build_gain
 
 
 def build_jones_matrices(
