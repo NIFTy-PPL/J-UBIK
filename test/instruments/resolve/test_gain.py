@@ -150,6 +150,50 @@ def test_wiener_starts_at_the_intercept_and_follows_the_walk_between_grid_points
     assert_allclose(walk[0], 0.3 + x["w_x0"])
 
 
+def test_piecewise_constant_has_one_value_per_interval_with_points():
+    config, build = MODELS["piecewise_constant"]
+    config = config.from_yaml_dict({"dt": 60, "prior": ["normal", 0.5, 2.0]})
+    points = np.array([0.0, 30.0, 59.0, 60.0, 200.0, 239.0])  # no point in [120, 180)
+
+    model = build(config, points, "p")
+    x = random_latents(model)
+
+    assert x["p"].shape == (3,)  # the intervals 0, 1 and 3
+    assert_allclose(model(x), (0.5 + 2.0 * x["p"])[[0, 0, 0, 1, 2, 2]])
+
+
+def test_ornstein_uhlenbeck_has_the_covariance_of_the_process_at_uneven_points():
+    config, build = MODELS["ornstein_uhlenbeck"]
+    config = config.from_yaml_dict({"mean": 0.3, "std": 2.0, "correlation_time": 50.0})
+    points = np.array([0.0, 5.0, 20.0, 300.0, 310.0])
+
+    model = build(config, points, "ou")
+
+    # the model is `mean + matrix @ xi`, so its covariance is `matrix @ matrix.T`
+    zero = {"ou": np.zeros(points.shape)}
+    matrix = jax.jacfwd(lambda xi: model({"ou": xi}))(zero["ou"])
+    lag = np.abs(points[:, None] - points[None, :])
+    assert_allclose(model(zero), 0.3)
+    assert_allclose(matrix @ matrix.T, 2.0**2 * np.exp(-lag / 50.0), atol=1e-12)
+
+
+def test_the_models_stack_over_feeds_and_antennas():
+    obs = random_obs()
+    config = GainConfig.from_yaml_dict({
+        "amplitude": {"ornstein_uhlenbeck": {"mean": 0.0, "std": 0.1, "correlation_time": 20}},
+        "phase": {"piecewise_constant": {"dt": 15, "prior": ["normal", 0.0, 1.0]}},
+    })  # fmt: skip
+
+    gain = build_gain(config, jones_axes(obs))
+    x = random_latents(gain)
+
+    assert x["gain_amplitude_ornstein_uhlenbeck"].shape == (2, 4, len(TIMES))
+    assert x["gain_phase_piecewise_constant"].shape == (2, 4, 2)  # 0 and 10 s, then 30 s
+    phase = x["gain_phase_piecewise_constant"][..., [0, 0, 1]]
+    assert_allclose(np.angle(gain(x)[..., 0]), np.angle(np.exp(1j * phase)))
+    assert np.all(np.isfinite(jax.jit(gain)(x)))
+
+
 def test_config_to_likelihood():
     obs = random_obs()
     config = CalibrationConfig.from_yaml_dict({
@@ -230,6 +274,12 @@ def test_misfits_raise():
         GainConfig.from_yaml_dict({"reference_antenna": 0})
     with pytest.raises(ValueError, match="amplitude.*phase"):
         GainConfig.from_yaml_dict({"phase": constant, "bandpass": {}})
+    with pytest.raises(ValueError, match="`dt` must be positive"):
+        GainConfig.from_yaml_dict({"phase": {"piecewise_constant": {"dt": 0, "prior": 1}}})
+    with pytest.raises(ValueError, match="`std` and `correlation_time` must be positive"):
+        GainConfig.from_yaml_dict(
+            {"phase": {"ornstein_uhlenbeck": {"mean": 0, "std": 1, "correlation_time": -1}}}
+        )
     with pytest.raises(ValueError, match="term"):
         CalibrationConfig.from_yaml_dict({"leakage": {}})
     with pytest.raises(ValueError, match="taken"):
