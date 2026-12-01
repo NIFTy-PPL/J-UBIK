@@ -7,7 +7,11 @@ are in `calibration/terms/`.
 
 from dataclasses import dataclass
 
-from .registry import ANTENNAS_KEY, MODELS
+from .....parse.models.distributions.distributions import (
+    ProbabilityConfig,
+    prior_config_factory,
+)
+from .registry import ANTENNAS_KEY, MEAN_KEY, MODELS
 
 REFERENCE_ANTENNA_KEY = "reference_antenna"
 AMPLITUDE_KEY = "amplitude"
@@ -39,23 +43,54 @@ class AntennaModelsConfig:
     antennas: dict[int | str, dict[str, object]]
         The model configs of the antennas that do not use `models`, by
         antenna id or name.
+    mean: ProbabilityConfig | None
+        The mean of the section over the antennas and its axis, one number
+        per feed: set with `[delta, value]`, or learned with a prior such as
+        `[normal, 0.0, 0.1]`. The models then give the deviations from it.
+        None for a section without this entry: a phase or a delay, where the
+        reference antenna fixes what the data cannot see.
     """
 
     models: dict
     antennas: dict
+    mean: ProbabilityConfig | None = None
 
     @classmethod
-    def from_yaml_dict(cls, raw: dict, where: str) -> "AntennaModelsConfig":
+    def from_yaml_dict(
+        cls, raw: dict, where: str, has_mean: bool = False
+    ) -> "AntennaModelsConfig":
         """Parse a section such as `calibration.gain.phase`.
+
+        Parameters
+        ----------
+        raw: dict
+            The section of the YAML.
+        where: str
+            The path of the section, for error messages.
+        has_mean: bool
+            Whether the section has the entry `mean`: an amplitude has it, and
+            has to state it.
 
         Raises
         ------
         ValueError
-            If the section names a model that is not registered.
+            If the section names a model that is not registered, an amplitude
+            states no `mean`, or another section states one.
         """
         raw = dict(raw)
         antennas = raw.pop(ANTENNAS_KEY, None) or {}
+        if has_mean and MEAN_KEY not in raw:
+            raise ValueError(
+                f"{where} needs `{MEAN_KEY}`: the data cannot tell the mean amplitude "
+                f"of the antennas from the flux of the sky. Set it, `[delta, 0.0]`, "
+                f"or learn it as one number, e.g. `[normal, 0.0, 0.1]`"
+            )
+        if not has_mean and MEAN_KEY in raw:
+            raise ValueError(
+                f"{where} takes no `{MEAN_KEY}`, the reference antenna fixes it"
+            )
         return cls(
+            mean=prior_config_factory(raw.pop(MEAN_KEY)) if has_mean else None,
             models=_parse_models(raw, where),
             antennas={
                 antenna: _parse_models(models, f"{where}.{ANTENNAS_KEY}.{antenna}")
@@ -72,7 +107,8 @@ class AmplitudePhaseConfig:
     Parameters
     ----------
     amplitude: AntennaModelsConfig | None
-        The models of the log-amplitude, None for a phase-only term.
+        The models of the log-amplitude and its mean, None for a phase-only
+        term.
     phase: AntennaModelsConfig | None
         The models of the phase in radians, None for an amplitude-only term.
     reference_antenna: int | str | None
@@ -106,7 +142,9 @@ class AmplitudePhaseConfig:
         amplitude, phase = (
             None
             if raw.get(key) is None
-            else AntennaModelsConfig.from_yaml_dict(raw[key], f"{where}.{key}")
+            else AntennaModelsConfig.from_yaml_dict(
+                raw[key], f"{where}.{key}", has_mean=key == AMPLITUDE_KEY
+            )
             for key in (AMPLITUDE_KEY, PHASE_KEY)
         )
         return cls(amplitude, phase, raw.get(REFERENCE_ANTENNA_KEY))

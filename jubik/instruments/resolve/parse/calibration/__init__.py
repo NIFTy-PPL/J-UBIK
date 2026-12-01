@@ -5,6 +5,7 @@ calibration:
   gain:
     reference_antenna: 1            # antenna id or name, its phase is zero
     amplitude:                      # log-amplitude
+      mean: [delta, 0.0]            # its mean over antennas and times
       constant: {prior: [normal, 0.0, 0.05]}
     phase:                          # radians
       wiener: {dt: 30, intercept: [0.0, 1.0], deviations: [10.0, 5.0]}
@@ -25,7 +26,20 @@ gets its own copy of every model, with its own latents.
 
 `antennas` replaces the models of the section for single antennas, by antenna
 id or by name. Above, antenna 7 has a phase that wanders three times as far,
-and no constant. The name `antennas` is reserved, no model can have it.
+and no constant.
+
+The data cannot see everything, and the config states what is done about it:
+
+- The same phase on all antennas cancels in every baseline. The phase of the
+  `reference_antenna` is zero.
+- A factor on the amplitudes of all antennas looks like a fainter sky. Every
+  `amplitude` therefore states its `mean`, the mean log-amplitude over the
+  antennas and the times, one number per feed. `[delta, 0.0]` sets it, which
+  fits a sky with a free flux. A prior, `[normal, 0.0, 0.1]`, learns it as
+  one number, which fits data with a calibrator of known flux. The models of
+  the section give the deviations from the mean.
+
+The names `antennas` and `mean` are reserved, no model can have them.
 
 The other terms are built the same way from sections of models:
 
@@ -34,6 +48,7 @@ calibration:
   bandpass:                         # exp(amplitude + 1j * phase) over frequency
     reference_antenna: 1
     amplitude:
+      mean: [delta, 0.0]            # next to a gain, the gain has the constant
       wiener: {dt: 2.0e6, intercept: [0.0, 0.1], deviations: [0.1, 0.05]}  # dt in Hz
   delay:                            # exp(2j * pi * (nu - nu_ref) * tau)
     reference_antenna: 1
@@ -68,7 +83,7 @@ from .models import (
     PiecewiseConstantConfig,
     WienerConfig,
 )
-from .registry import ANTENNAS_KEY, MODELS, register_model
+from .registry import ANTENNAS_KEY, MEAN_KEY, MODELS, register_model
 from .terms import (
     AMPLITUDE_KEY,
     BANDPASS_KEY,

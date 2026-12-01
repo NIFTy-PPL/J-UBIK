@@ -5,6 +5,10 @@ A registered model knows one antenna and one feed, see `models.py`.
 feed and antenna, gives single antennas their own models, and adds the models
 of a section. The term says along which axis the models run: it passes the
 points, the times for a gain, the frequencies for a bandpass.
+
+A section with the entry `mean`, an amplitude, has that mean over the
+antennas and the points whatever the models give: the models are the
+deviations from it.
 """
 
 import jax.numpy as jnp
@@ -12,6 +16,7 @@ import nifty.re as jft
 import numpy as np
 from nifty.re import logger
 
+from ....models.distributions import build_parametric_prior_from_prior_config
 from ..parse.calibration import MODELS, AntennaModelsConfig
 from .jones import JonesAxes, join_models
 
@@ -74,6 +79,8 @@ def build_antenna_models(
         built.append((len(members), stacked))
     order = np.argsort([a for members, _, _ in groups for a in members])
 
+    mean = None if config.mean is None else _mean(config.mean, n_feed, f"{prefix}_mean")
+
     def summed(x):
         parts = [
             sum(model(x) for model in stacked)
@@ -81,10 +88,25 @@ def build_antenna_models(
             else jnp.zeros((n_feed, n_members, len(points)))
             for n_members, stacked in built
         ]
-        return jnp.concatenate(parts, axis=1)[:, order]
+        total = jnp.concatenate(parts, axis=1)[:, order]
+        if mean is None:
+            return total
+        # the mean over antennas and points is the entry `mean`, not the models'
+        return total - total.mean(axis=(1, 2), keepdims=True) + mean(x)[:, None, None]
 
-    domain, init = join_models([model for _, stacked in built for model in stacked])
+    models = [model for _, stacked in built for model in stacked]
+    domain, init = join_models(models if mean is None else [*models, mean])
     return jft.Model(summed, domain=domain, init=init)
+
+
+def _mean(prior, n_feed: int, name: str) -> jft.Model:
+    """The mean of a section, `(n_feed,)`: a set value, or one latent per feed."""
+    if prior.distribution in ("delta", None):  # set: no latent
+        value = jnp.full((n_feed,), float(prior.mean))
+        return jft.Model(lambda x: value, domain={}, init=lambda key: {})
+    return build_parametric_prior_from_prior_config(
+        name, prior, shape=(n_feed,), as_model=True
+    )
 
 
 def antenna_index(axes: JonesAxes, antenna: int | str) -> int | None:
