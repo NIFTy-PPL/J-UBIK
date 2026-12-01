@@ -73,7 +73,7 @@ def test_gain_is_exp_of_amplitude_and_phase_with_the_reference_at_zero():
     obs = random_obs()
     config = GainConfig.from_yaml_dict({
         "reference_antenna": 5,
-        "amplitude": {"constant": {"prior": ["normal", 0.0, 0.1]}},
+        "amplitude": {"mean": ["delta", 0.0], "constant": {"prior": ["normal", 0.0, 0.1]}},
         "phase": {"constant": {"prior": ["normal", 0.5, 2.0]}},
     })  # fmt: skip
 
@@ -86,7 +86,9 @@ def test_gain_is_exp_of_amplitude_and_phase_with_the_reference_at_zero():
     assert x["gain_amplitude_constant"].shape == (n_feed, n_antenna)
     phase = 0.5 + 2.0 * x["gain_phase_constant"]
     phase[:, ANTENNAS.index(5)] = 0.0
-    expected = np.exp(0.1 * x["gain_amplitude_constant"] + 1j * phase)
+    amplitude = 0.1 * x["gain_amplitude_constant"]
+    amplitude -= amplitude.mean(axis=1, keepdims=True)  # the mean over the antennas is set
+    expected = np.exp(amplitude + 1j * phase)
     assert_allclose(gain(x), np.broadcast_to(expected[..., None, None], gain.target.shape))
 
 
@@ -111,6 +113,7 @@ def test_an_antenna_can_have_its_own_models(ramp):
     obs = random_obs()
     config = GainConfig.from_yaml_dict({
         "amplitude": {
+            "mean": ["normal", 0.2, 0.5],  # learned, one number per feed
             "constant": {"prior": ["normal", 0.0, 0.1]},
             "antennas": {
                 2: {"constant": {"prior": ["normal", 0.0, 3.0]}, "ramp": {"slope_std": 0.01}},
@@ -132,6 +135,10 @@ def test_an_antenna_can_have_its_own_models(ramp):
     expected[:, 1] = 3.0 * x["gain_amplitude_2_constant"] + (
         0.01 * x["gain_amplitude_2_ramp"] * seconds
     )
+    # the models give the deviations from the mean over antennas and times
+    assert x["gain_amplitude_mean"].shape == (n_feed,)
+    expected -= expected.mean(axis=(1, 2), keepdims=True)
+    expected += 0.2 + 0.5 * x["gain_amplitude_mean"][:, None, None]
     assert_allclose(gain(x)[..., 0], np.exp(expected))
 
 
@@ -180,7 +187,10 @@ def test_ornstein_uhlenbeck_has_the_covariance_of_the_process_at_uneven_points()
 def test_the_models_stack_over_feeds_and_antennas():
     obs = random_obs()
     config = GainConfig.from_yaml_dict({
-        "amplitude": {"ornstein_uhlenbeck": {"mean": 0.0, "std": 0.1, "correlation_time": 20}},
+        "amplitude": {
+            "mean": ["delta", 0.0],
+            "ornstein_uhlenbeck": {"mean": 0.0, "std": 0.1, "correlation_time": 20},
+        },
         "phase": {"piecewise_constant": {"dt": 15, "prior": ["normal", 0.0, 1.0]}},
     })  # fmt: skip
 
@@ -194,12 +204,34 @@ def test_the_models_stack_over_feeds_and_antennas():
     assert np.all(np.isfinite(jax.jit(gain)(x)))
 
 
+def test_the_mean_amplitude_is_set_or_one_learned_number():
+    axes = jones_axes(random_obs())
+    walk = {"wiener": {"dt": 10, "intercept": [0.3, 1.0], "deviations": [1.0, 0.5]}}
+
+    fixed = build_gain(GainConfig.from_yaml_dict({"amplitude": {"mean": ["delta", 0.1], **walk}}), axes)
+    learned = build_gain(GainConfig.from_yaml_dict({"amplitude": {"mean": ["normal", 0.0, 0.2]}}), axes)
+
+    # set: whatever the models do, the mean over antennas and times stays
+    assert "gain_amplitude_mean" not in fixed.domain
+    log_amplitude = np.log(np.abs(fixed(random_latents(fixed))))
+    assert_allclose(log_amplitude.mean(axis=(1, 2, 3)), 0.1)
+    assert log_amplitude.std() > 0.1
+    # learned, and no models: one flux scale per feed for all antennas and times
+    x = random_latents(learned)
+    assert set(x) == {"gain_amplitude_mean"}
+    scale = np.exp(0.2 * x["gain_amplitude_mean"])
+    assert_allclose(learned(x), np.broadcast_to(scale[:, None, None, None], learned.target.shape))
+
+
 def test_config_to_likelihood():
     obs = random_obs()
     config = CalibrationConfig.from_yaml_dict({
         "gain": {
             "reference_antenna": 0,
-            "amplitude": {"wiener": {"dt": 600, "intercept": [0.0, 0.1], "deviations": [0.1, 0.05]}},
+            "amplitude": {
+                "mean": ["delta", 0.0],
+                "wiener": {"dt": 600, "intercept": [0.0, 0.1], "deviations": [0.1, 0.05]},
+            },
             "phase": {"wiener": {"dt": 10, "intercept": [0.0, 1.0], "deviations": [3.0, 1.0]}},
         }
     })  # fmt: skip
@@ -225,7 +257,7 @@ def test_observations_share_a_gain_on_joint_axes():
     target = random_obs(TIMES[[1]], [2, 5, 7], freqs=(1.1e11, 1.2e11))
     config = CalibrationConfig.from_yaml_dict({
         "gain": {
-            "amplitude": {"constant": {"prior": ["normal", 0.0, 0.1]}},
+            "amplitude": {"mean": ["delta", 0.0], "constant": {"prior": ["normal", 0.0, 0.1]}},
             "phase": {"wiener": {"dt": 15, "intercept": [0.0, 1.0], "deviations": [3.0, 1.0]}},
         }
     })  # fmt: skip
@@ -280,6 +312,12 @@ def test_misfits_raise():
         GainConfig.from_yaml_dict(
             {"phase": {"ornstein_uhlenbeck": {"mean": 0, "std": 1, "correlation_time": -1}}}
         )
+    with pytest.raises(ValueError, match="amplitude needs `mean`"):
+        GainConfig.from_yaml_dict({"amplitude": constant})
+    with pytest.raises(ValueError, match="phase takes no `mean`"):
+        GainConfig.from_yaml_dict({"phase": {"mean": ["delta", 0.0], **constant}})
+    with pytest.raises(ValueError, match="taken"):
+        register_model("mean", RampConfig)(lambda *args: None)
     with pytest.raises(ValueError, match="term"):
         CalibrationConfig.from_yaml_dict({"leakage": {}})
     with pytest.raises(ValueError, match="taken"):

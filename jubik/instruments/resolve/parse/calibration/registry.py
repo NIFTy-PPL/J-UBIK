@@ -7,7 +7,9 @@ the key they are registered under.
 
 from collections.abc import Callable
 
-ANTENNAS_KEY = "antennas"  # reserved in a section, no model can have it
+# the keys of a section that are not models, no model can have these names
+ANTENNAS_KEY = "antennas"
+MEAN_KEY = "mean"
 
 # name -> (config class, builder), see `register_model`
 MODELS: dict[str, tuple[type, Callable]] = {}
@@ -57,7 +59,7 @@ def register_model(name: str, config: type):
     """
 
     def register(build: Callable) -> Callable:
-        if name in MODELS or name == ANTENNAS_KEY:
+        if name in MODELS or name in (ANTENNAS_KEY, MEAN_KEY):
             raise ValueError(f"the calibration model name {name!r} is taken")
         MODELS[name] = (config, build)
         return build
