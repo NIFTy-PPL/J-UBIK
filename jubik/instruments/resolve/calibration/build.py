@@ -27,6 +27,13 @@ def build_jones_matrices(
     leakage does not commute with the others: it acts first on the signal,
     before the electronics of gain, bandpass and delay.
 
+    The feed rotation of the config is not in the list. It depends on the
+    direction of the field, so it belongs to one observation, not to `axes`:
+
+    >>> jones = build_jones_matrices(config, jones_axes([target, calibrator]))
+    >>> rotation = build_feed_rotation(config.feed_rotation, target)
+    >>> vis = DICalibration(target, [*jones, rotation], response)
+
     Parameters
     ----------
     config: CalibrationConfig | None
