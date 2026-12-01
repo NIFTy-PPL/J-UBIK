@@ -1,0 +1,196 @@
+"""The gain built from the registered models of a `calibration` config."""
+
+from dataclasses import dataclass
+
+import jax
+import nifty.re as jft
+import numpy as np
+import pytest
+from numpy.testing import assert_allclose
+
+import jubik as ju
+from jubik.instruments.resolve.calibration import (
+    DICalibration,
+    build_gain,
+    build_jones_matrices,
+    jones_axes,
+)
+from jubik.instruments.resolve.likelihood import build_likelihood
+from jubik.instruments.resolve.parse.calibration import (
+    MODELS,
+    CalibrationConfig,
+    GainConfig,
+    register_model,
+)
+
+from generate_test_obs import generate_random_obs
+
+jax.config.update("jax_enable_x64", True)
+
+RNG = np.random.default_rng(7)
+N_ROW = 40
+ANTENNAS = [0, 2, 5, 7]  # ids with gaps
+TIMES = np.array([5e9, 5e9 + 10, 5e9 + 30])
+
+
+def random_obs():
+    return generate_random_obs(
+        np.array([1e11, 1.1e11]), N_ROW, [-1e3, 1e3], [-5, 5],
+        ju.polarization.PolarizationType(("RR", "LL")),
+        ant1=RNG.choice(ANTENNAS[:3], N_ROW), ant2=RNG.choice(ANTENNAS[1:], N_ROW),
+        times=RNG.choice(TIMES, N_ROW), rng=RNG,
+    )  # fmt: skip
+
+
+def random_latents(model):
+    return {k: RNG.normal(size=v.shape) for k, v in model.domain.items()}
+
+
+@dataclass(frozen=True)
+class RampConfig:
+    slope_std: float
+
+    @classmethod
+    def from_yaml_dict(cls, raw):
+        return cls(slope_std=float(raw["slope_std"]))
+
+
+@pytest.fixture
+def ramp():
+    """A model registered by a test, as a model outside jubik would be."""
+
+    @register_model("ramp", RampConfig)
+    def build_ramp(config, points, prefix):
+        domain = {prefix: jft.ShapeWithDtype(())}
+        return jft.Model(lambda x: config.slope_std * x[prefix] * points, domain=domain)
+
+    yield
+    del MODELS["ramp"]
+
+
+def test_gain_is_exp_of_amplitude_and_phase_with_the_reference_at_zero():
+    obs = random_obs()
+    config = GainConfig.from_yaml_dict({
+        "reference_antenna": 5,
+        "amplitude": {"constant": {"prior": ["normal", 0.0, 0.1]}},
+        "phase": {"constant": {"prior": ["normal", 0.5, 2.0]}},
+    })  # fmt: skip
+
+    gain = build_gain(config, obs)
+    x = random_latents(gain)
+
+    n_feed, n_antenna, n_time, _ = jones_axes(obs).shape
+    assert gain.target.shape == (n_feed, n_antenna, n_time, 1)
+    # every feed and antenna has its own latent
+    assert x["gain_amplitude_constant"].shape == (n_feed, n_antenna)
+    phase = 0.5 + 2.0 * x["gain_phase_constant"]
+    phase[:, ANTENNAS.index(5)] = 0.0
+    expected = np.exp(0.1 * x["gain_amplitude_constant"] + 1j * phase)
+    assert_allclose(gain(x), np.broadcast_to(expected[..., None, None], gain.target.shape))
+
+
+def test_a_registered_model_is_selected_by_name_and_adds_to_the_others(ramp):
+    obs = random_obs()
+    config = GainConfig.from_yaml_dict({
+        "phase": {"constant": {"prior": ["normal", 0.0, 1.0]}, "ramp": {"slope_std": 0.01}}
+    })  # fmt: skip
+
+    gain = build_gain(config, obs, prefix="eb1_gain")
+    x = random_latents(gain)
+
+    seconds = TIMES - TIMES[0]
+    phase = (
+        x["eb1_gain_phase_constant"][..., None]
+        + 0.01 * x["eb1_gain_phase_ramp"][..., None] * seconds
+    )
+    assert_allclose(gain(x)[..., 0], np.exp(1j * phase))  # phase only: amplitude 1
+
+
+def test_an_antenna_can_have_its_own_models(ramp):
+    obs = random_obs()
+    config = GainConfig.from_yaml_dict({
+        "amplitude": {
+            "constant": {"prior": ["normal", 0.0, 0.1]},
+            "antennas": {
+                2: {"constant": {"prior": ["normal", 0.0, 3.0]}, "ramp": {"slope_std": 0.01}},
+                99: {"constant": {"prior": ["normal", 0.0, 1.0]}},  # no data: ignored
+            },
+        }
+    })  # fmt: skip
+
+    gain = build_gain(config, obs)
+    x = random_latents(gain)
+
+    n_feed = 2
+    assert x["gain_amplitude_constant"].shape == (n_feed, 3)  # antennas 0, 5, 7
+    assert x["gain_amplitude_2_constant"].shape == (n_feed, 1)
+    assert not any("99" in key for key in x)
+    seconds = TIMES - TIMES[0]
+    expected = np.empty((n_feed, 4, len(TIMES)))
+    expected[:, [0, 2, 3]] = 0.1 * x["gain_amplitude_constant"][..., None]
+    expected[:, 1] = 3.0 * x["gain_amplitude_2_constant"] + (
+        0.01 * x["gain_amplitude_2_ramp"] * seconds
+    )
+    assert_allclose(gain(x)[..., 0], np.exp(expected))
+
+
+def test_wiener_starts_at_the_intercept_and_follows_the_walk_between_grid_points():
+    config, build = MODELS["wiener"]
+    config = config.from_yaml_dict({"dt": 20, "intercept": [0.3, 1.0], "deviations": [2.0, 0.5]})
+    points = np.array([0.0, 10.0, 30.0])  # the grid is 0, 20, 40
+
+    model = build(config, points, "w")
+    x = random_latents(model)
+
+    walk = jft.WienerProcess(
+        x0=(0.3, 1.0), sigma=(2.0 / np.sqrt(40), 0.5 / np.sqrt(40)), dt=20.0, name="w", N_steps=2
+    )(x)
+    assert_allclose(model(x), [walk[0], (walk[0] + walk[1]) / 2, (walk[1] + walk[2]) / 2])
+    assert_allclose(walk[0], 0.3 + x["w_x0"])
+
+
+def test_config_to_likelihood():
+    obs = random_obs()
+    config = CalibrationConfig.from_yaml_dict({
+        "gain": {
+            "reference_antenna": 0,
+            "amplitude": {"wiener": {"dt": 600, "intercept": [0.0, 0.1], "deviations": [0.1, 0.05]}},
+            "phase": {"wiener": {"dt": 10, "intercept": [0.0, 1.0], "deviations": [3.0, 1.0]}},
+        }
+    })  # fmt: skip
+
+    jones = build_jones_matrices(config, obs, prefix="eb1_")
+    calibration = DICalibration(obs, list(jones.values()), obs.vis)
+    likelihood = build_likelihood(obs, calibration)
+
+    assert list(jones) == ["gain"]
+    start = calibration.init(jax.random.PRNGKey(0))
+    assert all(key.startswith("eb1_gain_") for key in start)
+    # at latent zero the gain is one: the model visibilities equal the data
+    zero = {k: np.zeros(v.shape) for k, v in start.items()}
+    assert_allclose(calibration(zero), obs.vis)
+    assert likelihood.energy(jft.Vector(zero)) == 0.0
+    assert np.isfinite(likelihood.energy(jft.Vector(start)))
+    assert build_jones_matrices(None, obs) == {}
+
+
+def test_misfits_raise():
+    obs = random_obs()
+    constant = {"constant": {"prior": ["normal", 0.0, 1.0]}}
+
+    with pytest.raises(ValueError, match=r"unknown models \['wiener_typo'\].*constant"):
+        GainConfig.from_yaml_dict({"phase": {"wiener_typo": {}}})
+    with pytest.raises(ValueError, match="amplitude.*phase"):
+        GainConfig.from_yaml_dict({"reference_antenna": 0})
+    with pytest.raises(ValueError, match="amplitude.*phase"):
+        GainConfig.from_yaml_dict({"phase": constant, "bandpass": {}})
+    with pytest.raises(ValueError, match="term"):
+        CalibrationConfig.from_yaml_dict({"leakage": {}})
+    with pytest.raises(ValueError, match="taken"):
+        register_model("constant", RampConfig)(lambda *args: None)
+    with pytest.raises(ValueError, match="taken"):
+        register_model("antennas", RampConfig)(lambda *args: None)
+    with pytest.raises(ValueError, match="reference antenna 3 has no data"):
+        build_gain(GainConfig.from_yaml_dict({"phase": constant, "reference_antenna": 3}), obs)
+    with pytest.raises(ValueError, match="no antenna named"):
+        build_gain(GainConfig.from_yaml_dict({"phase": constant, "reference_antenna": "DA41"}), obs)
