@@ -1,19 +1,18 @@
-"""The Jones matrices of an observation, built from a `calibration` config.
+"""The Jones matrices on `JonesAxes`, built from a `calibration` config.
 
 `build_jones_matrices` calls the builder of every term the config holds, see
 `terms/`, in the order of the matrix product.
 """
 
-from ..data.observation import Observation
 from ..parse.calibration import GAIN_KEY, CalibrationConfig
-from .jones import JonesMatrix
+from .jones import JonesAxes, JonesMatrix
 from .terms.gain import build_gain
 
 
 def build_jones_matrices(
-    config: CalibrationConfig | None, observation: Observation, prefix: str = ""
+    config: CalibrationConfig | None, axes: JonesAxes, prefix: str = ""
 ) -> dict[str, JonesMatrix]:
-    """The Jones matrices of `observation`, in the order of the matrix product.
+    """The Jones matrices on `axes`, in the order of the matrix product.
 
     The order is fixed here, not by the YAML, so that reordering the config
     does not change the physics.
@@ -22,11 +21,12 @@ def build_jones_matrices(
     ----------
     config: CalibrationConfig | None
         The parsed `calibration` entry; None means no calibration.
-    observation: Observation
-        The data the Jones matrices belong to.
+    axes: JonesAxes
+        Where the Jones matrices live, `jones_axes` of the observations that
+        share them: of one observation, or of a target and its calibrators.
     prefix: str
-        Starts the name of every latent. Observations with different prefixes
-        have independent Jones matrices.
+        Starts the name of every latent. Jones matrices with different
+        prefixes are independent.
 
     Returns
     -------
@@ -36,5 +36,5 @@ def build_jones_matrices(
     """
     jones = {}
     if config is not None and config.gain is not None:
-        jones[GAIN_KEY] = build_gain(config.gain, observation, prefix + GAIN_KEY)
+        jones[GAIN_KEY] = build_gain(config.gain, axes, prefix + GAIN_KEY)
     return jones

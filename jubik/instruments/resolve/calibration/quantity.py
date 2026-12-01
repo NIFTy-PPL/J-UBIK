@@ -1,9 +1,9 @@
-"""One real quantity of a term on the antennas and feeds of an observation.
+"""One real quantity of a term on the feeds, antennas and times of `JonesAxes`.
 
 A registered model knows one antenna and one feed, see `models.py`.
-`build_quantity` does what depends on the observation: it hands the models
-the times of the data, makes one copy per feed and antenna, gives single
-antennas their own models, and adds the models of a section.
+`build_quantity` does what depends on the axes: it hands the models the
+times, makes one copy per feed and antenna, gives single antennas their own
+models, and adds the models of a section.
 """
 
 import jax.numpy as jnp
@@ -11,22 +11,22 @@ import nifty.re as jft
 import numpy as np
 from nifty.re import logger
 
-from ..data.observation import Observation
 from ..parse.calibration import MODELS, QuantityConfig
 from .jones import JonesAxes, join_models
 
 
-def build_quantity(
-    config: QuantityConfig, observation: Observation, axes: JonesAxes, prefix: str
-) -> jft.Model:
-    """The sum of the models of one quantity, shape `(n_feed, n_antenna, n_time)`."""
+def build_quantity(config: QuantityConfig, axes: JonesAxes, prefix: str) -> jft.Model:
+    """The sum of the models of one quantity, shape `(n_feed, n_antenna, n_time)`.
+
+    The models get the times of `axes` in seconds after the first one.
+    """
     n_feed, n_antenna, n_time, _ = axes.shape
     points = axes.times - axes.times[0]
 
     # the antennas with their own models, each a group of one
     groups = []
     for antenna, models in config.antennas.items():
-        index = antenna_index(observation, axes, antenna)
+        index = antenna_index(axes, antenna)
         if index is None:
             logger.warning(f"{prefix}: antenna {antenna!r} has no data, ignored")
             continue
@@ -62,18 +62,13 @@ def build_quantity(
     return jft.Model(quantity, domain=domain, init=init)
 
 
-def antenna_index(
-    observation: Observation, axes: JonesAxes, antenna: int | str
-) -> int | None:
+def antenna_index(axes: JonesAxes, antenna: int | str) -> int | None:
     """The position of `antenna`, an id or a name, on the antenna axis; None if
-    it has no data in the observation."""
+    it has no data."""
     if isinstance(antenna, str):
-        try:
-            antenna = observation.antenna_names.index(antenna)
-        except (TypeError, KeyError, ValueError) as error:
-            raise ValueError(
-                f"no antenna named {antenna!r} in the ANTENNA table of the observation"
-            ) from error
+        if antenna not in (axes.antenna_names or ()):
+            raise ValueError(f"no antenna named {antenna!r} in the ANTENNA table")
+        antenna = axes.antenna_names.index(antenna)
     index = np.searchsorted(axes.antennas, antenna)
     if index < len(axes.antennas) and axes.antennas[index] == antenna:
         return int(index)

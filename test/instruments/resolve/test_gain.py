@@ -33,12 +33,12 @@ ANTENNAS = [0, 2, 5, 7]  # ids with gaps
 TIMES = np.array([5e9, 5e9 + 10, 5e9 + 30])
 
 
-def random_obs():
+def random_obs(times=TIMES, antennas=ANTENNAS, freqs=(1e11, 1.1e11)):
     return generate_random_obs(
-        np.array([1e11, 1.1e11]), N_ROW, [-1e3, 1e3], [-5, 5],
+        np.array(freqs), N_ROW, [-1e3, 1e3], [-5, 5],
         ju.polarization.PolarizationType(("RR", "LL")),
-        ant1=RNG.choice(ANTENNAS[:3], N_ROW), ant2=RNG.choice(ANTENNAS[1:], N_ROW),
-        times=RNG.choice(TIMES, N_ROW), rng=RNG,
+        ant1=RNG.choice(antennas[:-1], N_ROW), ant2=RNG.choice(antennas[1:], N_ROW),
+        times=RNG.choice(times, N_ROW), rng=RNG,
     )  # fmt: skip
 
 
@@ -76,7 +76,7 @@ def test_gain_is_exp_of_amplitude_and_phase_with_the_reference_at_zero():
         "phase": {"constant": {"prior": ["normal", 0.5, 2.0]}},
     })  # fmt: skip
 
-    gain = build_gain(config, obs)
+    gain = build_gain(config, jones_axes(obs))
     x = random_latents(gain)
 
     n_feed, n_antenna, n_time, _ = jones_axes(obs).shape
@@ -95,7 +95,7 @@ def test_a_registered_model_is_selected_by_name_and_adds_to_the_others(ramp):
         "phase": {"constant": {"prior": ["normal", 0.0, 1.0]}, "ramp": {"slope_std": 0.01}}
     })  # fmt: skip
 
-    gain = build_gain(config, obs, prefix="eb1_gain")
+    gain = build_gain(config, jones_axes(obs), prefix="eb1_gain")
     x = random_latents(gain)
 
     seconds = TIMES - TIMES[0]
@@ -118,7 +118,7 @@ def test_an_antenna_can_have_its_own_models(ramp):
         }
     })  # fmt: skip
 
-    gain = build_gain(config, obs)
+    gain = build_gain(config, jones_axes(obs))
     x = random_latents(gain)
 
     n_feed = 2
@@ -159,7 +159,7 @@ def test_config_to_likelihood():
         }
     })  # fmt: skip
 
-    jones = build_jones_matrices(config, obs, prefix="eb1_")
+    jones = build_jones_matrices(config, jones_axes(obs), prefix="eb1_")
     calibration = DICalibration(obs, list(jones.values()), obs.vis)
     likelihood = build_likelihood(obs, calibration)
 
@@ -171,7 +171,44 @@ def test_config_to_likelihood():
     assert_allclose(calibration(zero), obs.vis)
     assert likelihood.energy(jft.Vector(zero)) == 0.0
     assert np.isfinite(likelihood.energy(jft.Vector(start)))
-    assert build_jones_matrices(None, obs) == {}
+    assert build_jones_matrices(None, jones_axes(obs)) == {}
+
+
+def test_observations_share_a_gain_on_joint_axes():
+    # calibrator scans around the target scan, an antenna missing in each
+    calibrator = random_obs(TIMES[[0, 2]], [0, 2, 5], freqs=(1e11, 1.1e11))
+    target = random_obs(TIMES[[1]], [2, 5, 7], freqs=(1.1e11, 1.2e11))
+    config = CalibrationConfig.from_yaml_dict({
+        "gain": {
+            "amplitude": {"constant": {"prior": ["normal", 0.0, 0.1]}},
+            "phase": {"wiener": {"dt": 15, "intercept": [0.0, 1.0], "deviations": [3.0, 1.0]}},
+        }
+    })  # fmt: skip
+
+    axes = jones_axes([calibrator, target])
+    jones = build_jones_matrices(config, axes)
+    # an effect over the three frequencies of the two observations
+    bandpass = RNG.normal(size=(1, 1, 1, 3)) + 1j * RNG.normal(size=(1, 1, 1, 3))
+    jones["bandpass"] = jft.Model(lambda x: bandpass, domain={}, init=lambda key: {})
+
+    assert_allclose(axes.antennas, ANTENNAS)
+    assert_allclose(axes.times, TIMES)
+    assert_allclose(axes.frequencies, [1e11, 1.1e11, 1.2e11])
+    x = random_latents(jones["gain"])
+    gain = np.asarray(jones["gain"](x))  # (feed, antenna, time, 1), one process
+    for obs in (calibrator, target):
+        calibration = DICalibration(obs, list(jones.values()), obs.vis, axes)
+        assert calibration.domain == jones["gain"].domain  # the same latents
+        channels = np.searchsorted(axes.frequencies, obs.freq)
+        antenna_effect = gain * bandpass[..., channels]
+        time = np.searchsorted(TIMES, obs.time)
+        j1, j2 = (
+            antenna_effect[:, np.searchsorted(ANTENNAS, a), time] for a in (obs.ant1, obs.ant2)
+        )
+        assert_allclose(calibration(x), j1 * obs.vis * j2.conj())
+
+    with pytest.raises(ValueError, match="antennas of the data are not on the axes"):
+        DICalibration(target, list(jones.values()), target.vis, jones_axes(calibrator))
 
 
 def test_misfits_raise():
@@ -191,6 +228,6 @@ def test_misfits_raise():
     with pytest.raises(ValueError, match="taken"):
         register_model("antennas", RampConfig)(lambda *args: None)
     with pytest.raises(ValueError, match="reference antenna 3 has no data"):
-        build_gain(GainConfig.from_yaml_dict({"phase": constant, "reference_antenna": 3}), obs)
+        build_gain(GainConfig.from_yaml_dict({"phase": constant, "reference_antenna": 3}), jones_axes(obs))
     with pytest.raises(ValueError, match="no antenna named"):
-        build_gain(GainConfig.from_yaml_dict({"phase": constant, "reference_antenna": "DA41"}), obs)
+        build_gain(GainConfig.from_yaml_dict({"phase": constant, "reference_antenna": "DA41"}), jones_axes(obs))

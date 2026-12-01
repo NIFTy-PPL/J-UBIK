@@ -9,14 +9,13 @@ quantities and sets the phase of the reference antenna to zero.
 import jax.numpy as jnp
 import numpy as np
 
-from ...data.observation import Observation
 from ...parse.calibration import AMPLITUDE_KEY, GAIN_KEY, PHASE_KEY, GainConfig
-from ..jones import JonesMatrix, join_models, jones_axes
+from ..jones import JonesAxes, JonesMatrix, join_models
 from ..quantity import antenna_index, build_quantity
 
 
 def build_gain(
-    config: GainConfig, observation: Observation, prefix: str = GAIN_KEY
+    config: GainConfig, axes: JonesAxes, prefix: str = GAIN_KEY
 ) -> JonesMatrix:
     """The gain `exp(amplitude + 1j * phase)` of every antenna and feed.
 
@@ -25,8 +24,9 @@ def build_gain(
     config: GainConfig
         The models of the log-amplitude and of the phase, and the reference
         antenna.
-    observation: Observation
-        Provides the feeds, the antennas and the times, see `jones_axes`.
+    axes: JonesAxes
+        The feeds, the antennas and the times of the gain, `jones_axes` of
+        the observations that share it.
     prefix: str
         Starts the name of every latent: `<prefix>_<quantity>_<model>`, and
         `<prefix>_<quantity>_<antenna>_<model>` for an antenna with its own
@@ -40,21 +40,20 @@ def build_gain(
     Raises
     ------
     ValueError
-        If the reference antenna has no data in the observation, or an
-        antenna is given by a name the observation does not know.
+        If the reference antenna has no data, or an antenna is given by a
+        name the ANTENNA table does not know.
     """
-    axes = jones_axes(observation)
     amplitude, phase = (
         None
         if section is None
-        else build_quantity(section, observation, axes, f"{prefix}_{key}")
+        else build_quantity(section, axes, f"{prefix}_{key}")
         for section, key in ((config.amplitude, AMPLITUDE_KEY), (config.phase, PHASE_KEY))
     )
 
     # the reference antenna has zero phase; its latents stay at the prior
     free = np.ones((1, axes.shape[1], 1))
     if config.reference_antenna is not None:
-        reference = antenna_index(observation, axes, config.reference_antenna)
+        reference = antenna_index(axes, config.reference_antenna)
         if reference is None:
             raise ValueError(
                 f"the reference antenna {config.reference_antenna!r} has no data"
