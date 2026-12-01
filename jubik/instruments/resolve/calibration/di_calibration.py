@@ -14,9 +14,9 @@ effects, for example `J_p = D_p G_p B_p` (leakage, gain, bandpass), each a
 `JonesMatrix`. `DICalibration` multiplies them and applies the result to the
 sky coherency.
 
-The Jones matrices live on `JonesAxes`, which several observations can share:
-a target and its calibrators see the same gain, each at its own antennas and
-times. One `DICalibration` per observation reads the shared matrices.
+A Jones matrix carries the axes it lives on, which several observations can
+share: a target and its calibrators see the same gain, each at its own
+antennas and times. One `DICalibration` per observation reads the matrices.
 """
 
 from collections.abc import Sequence
@@ -30,7 +30,7 @@ from jax import Array
 from numpy.typing import ArrayLike
 
 from ..data.observation import Observation
-from .jones import JonesAxes, coherency_products, join_models, jones_axes
+from .jones import coherency_products, join_models, jones_axes
 
 # A 2x2 matrix as its non-zero elements, `{(a, b): J_ab}`, see `_elements`
 Elements = dict[tuple[int, int], Array]
@@ -45,12 +45,22 @@ def _elements(jones: Array, n_feed: int) -> Elements:
     return {(a, a): jones[a % len(jones)] for a in range(n_feed)}
 
 
-def _index(axis: np.ndarray, values: np.ndarray, name: str) -> np.ndarray:
-    """Where `values` sit on the sorted `axis`."""
+def _index(
+    axis: np.ndarray, values: np.ndarray, where: str
+) -> np.ndarray | None:
+    """Where `values` sit on the sorted `axis`; None if they are the axis."""
     index = np.minimum(np.searchsorted(axis, values), len(axis) - 1)
     if np.any(axis[index] != values):
-        raise ValueError(f"{name} of the data are not on the axes of the Jones matrices")
-    return index
+        raise ValueError(f"{where} of the data are not on its axes")
+    return None if np.array_equal(index, np.arange(len(axis))) else index
+
+
+def _to_data(jones: Array, index: tuple[np.ndarray | None, ...]) -> Array:
+    """A Jones matrix on its own axes, read on the axes of the data."""
+    for axis, i in enumerate(index):
+        if i is not None and jones.shape[axis] > 1:
+            jones = jnp.take(jones, i, axis=axis)
+    return jones
 
 
 def _matmul(m: Elements, n: Elements) -> Elements:
@@ -79,7 +89,9 @@ class DICalibration(jft.Model):
         entry per distinct time.
     jones_matrices: Sequence[jft.Model]
         The effects in the order of the matrix product. Each has the target
-        of a `JonesMatrix`.
+        of a `JonesMatrix` and is read at the antennas, times and
+        frequencies of the data on its `axes`. A model without `axes` lives
+        on `jones_axes(observation)`.
     sky_coherency: jft.Model | ArrayLike
         The uncorrupted model visibilities in the products of
         `coherency_products(observation, full_coherency)`: the data's products,
@@ -88,17 +100,12 @@ class DICalibration(jft.Model):
         self-calibration, with named latents (`sky_key` of
         `interferometry_response`). A fixed array for a calibration step.
         The output has the data's products either way.
-    axes: JonesAxes | None
-        The axes of `jones_matrices`. None for those of `observation` alone.
-        Jones matrices that several observations share live on
-        `jones_axes([observation, ...])`; each row of the data reads them at
-        its antennas, time and frequencies.
 
     Raises
     ------
     ValueError
-        If the data are not on the axes, a Jones matrix does not fit the
-        axes, the sky coherency does not fit the observation,
+        If the data are not on the axes of a Jones matrix, a Jones matrix
+        does not fit its axes, the sky coherency does not fit the observation,
         a full Jones matrix meets a sky coherency without all four products,
         or two models name the same latent with different shapes.
 
@@ -113,12 +120,11 @@ class DICalibration(jft.Model):
     >>> response = interferometry_response(obs, grid, backend, full_coherency=True)
     >>> vis = DICalibration(obs, [leakage, gain], response)
 
-    One gain for a target and its calibrator:
+    One gain for a target and its calibrator, on their joint axes:
 
-    >>> axes = jones_axes([target, calibrator])
-    >>> jones = build_jones_matrices(config, axes)
-    >>> vis_target = DICalibration(target, jones, response, axes)
-    >>> vis_calibrator = DICalibration(calibrator, jones, point_source, axes)
+    >>> jones = build_jones_matrices(config, jones_axes([target, calibrator]))
+    >>> vis_target = DICalibration(target, jones, response)
+    >>> vis_calibrator = DICalibration(calibrator, jones, point_source)
     """
 
     def __init__(
@@ -126,21 +132,10 @@ class DICalibration(jft.Model):
         observation: Observation,
         jones_matrices: Sequence[jft.Model],
         sky_coherency: jft.Model | ArrayLike,
-        axes: JonesAxes | None = None,
     ):
-        axes = jones_axes(observation) if axes is None else axes
+        axes = jones_axes(observation)  # of the data
         n_feed = len(axes.feeds)
         labels = observation.polarization_labels
-        if not set("".join(labels)) <= set(axes.feeds):
-            raise ValueError(f"the data {labels} have feeds that are not in {axes.feeds}")
-        positions = observation.antenna_positions
-        self._ant1 = _index(axes.antennas, positions.ant1, "antennas")
-        self._ant2 = _index(axes.antennas, positions.ant2, "antennas")
-        self._time = _index(axes.times, positions.time, "times")
-        freq = _index(axes.frequencies, observation.freq, "frequencies")
-        # None: the frequency axis of the Jones matrices is that of the data
-        own = np.array_equal(freq, np.arange(len(axes.frequencies)))
-        self._freq = None if own else freq
         if not isinstance(sky_coherency, jft.Model):  # a model without latents
             fixed = sky_coherency
             sky_coherency = jft.Model(lambda x: fixed, domain={}, init=lambda key: {})
@@ -148,9 +143,11 @@ class DICalibration(jft.Model):
         if not jones_matrices:
             raise ValueError("needs Jones matrices")
         domain, init = join_models([*jones_matrices, sky_coherency])
+        self._to_data = []
         for position, jones in enumerate(jones_matrices):
             name = getattr(jones, "name", None) or position
-            n_pol, *shape = jones.target.shape
+            n_pol = jones.target.shape[0]
+            own = getattr(jones, "axes", None) or axes
             # shortcut: one feed in the bookkeeping, needs the feed basis (R, L) for one hand
             if n_pol == 4 and n_feed == 1:
                 raise ValueError(
@@ -158,13 +155,28 @@ class DICalibration(jft.Model):
                     f"feed {axes.feeds}: full Jones matrices on single-hand or "
                     "Stokes I data are not supported yet, use a scalar one"
                 )
-            if n_pol not in (1, n_feed, n_feed**2) or any(
-                s not in (1, f) for s, f in zip(shape, axes.shape[1:], strict=True)
-            ):
+            if not own.fits(jones.target.shape):
                 raise ValueError(
-                    f"Jones matrix {name} {jones.target.shape}, feeds {axes.feeds}, "
-                    f"(n_antenna, n_time, n_frequency) {axes.shape[1:]}"
+                    f"Jones matrix {name} {jones.target.shape}, feeds {own.feeds}, "
+                    f"(n_antenna, n_time, n_frequency) {own.shape[1:]}"
                 )
+            feeds = None
+            if own.feeds != axes.feeds:
+                # a diagonal matrix gives the feeds of the data, a full one mixes them
+                if not set(axes.feeds) <= set(own.feeds) or n_pol == len(own.feeds) ** 2:
+                    raise ValueError(
+                        f"Jones matrix {name} has the feeds {own.feeds}, "
+                        f"the data {labels} the feeds {axes.feeds}"
+                    )
+                feeds = np.array([own.feeds.index(f) for f in axes.feeds])
+            where = f"Jones matrix {name}: the %s"
+            self._to_data.append((
+                feeds,
+                _index(own.antennas, axes.antennas, where % "antennas"),
+                _index(own.times, axes.times, where % "times"),
+                # in the order of the channels of the data
+                _index(own.frequencies, observation.freq, where % "frequencies"),
+            ))  # fmt: skip
         # the data's products, or all of the feed basis, see `coherency_products`
         shape = tuple(sky_coherency.target.shape)
         for full_coherency in (False, True):
@@ -188,6 +200,10 @@ class DICalibration(jft.Model):
                 "with `full_coherency=True`"
             )
 
+        positions = observation.antenna_positions
+        self._ant1 = np.searchsorted(axes.antennas, positions.ant1)
+        self._ant2 = np.searchsorted(axes.antennas, positions.ant2)
+        self._time = np.searchsorted(axes.times, positions.time)
         self._n_feed, self._cube = n_feed, axes.shape[1:3]
         self.jones_matrices = jones_matrices
         self.sky_coherency = sky_coherency
@@ -197,13 +213,14 @@ class DICalibration(jft.Model):
     def __call__(self, x: dict[str, Array]) -> Array:
         # A matrix is the dict `{(a, b): J_ab}` of its non-zero elements, so XLA
         # sees elementwise products only. An einsum over 2x2 is 20 times slower.
-        effects = (_elements(j(x), self._n_feed) for j in self.jones_matrices)
+        effects = (
+            _elements(_to_data(jones(x), index), self._n_feed)
+            for jones, index in zip(self.jones_matrices, self._to_data)
+        )
         jones = reduce(_matmul, effects)
 
         # (n_antenna|1, n_time|1, n_freq|1) -> (n_row, n_freq|1)
         def rows(element: Array, ant: np.ndarray) -> Array:
-            if self._freq is not None and element.shape[2] > 1:
-                element = element[:, :, self._freq]
             element = jnp.broadcast_to(element, self._cube + element.shape[2:])
             return element[ant, self._time]
 

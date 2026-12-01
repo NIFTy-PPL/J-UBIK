@@ -54,6 +54,15 @@ class JonesAxes:
             len(a) for a in (self.feeds, self.antennas, self.times, self.frequencies)
         )
 
+    def fits(self, shape: tuple[int, ...]) -> bool:
+        """Whether a Jones matrix of `shape` lives on these axes."""
+        n_feed, *rest = self.shape
+        return (
+            len(shape) == 4
+            and shape[0] in (1, n_feed, n_feed**2)
+            and all(s in (1, n) for s, n in zip(shape[1:], rest))
+        )
+
 
 def jones_axes(observations: Observation | Sequence[Observation]) -> JonesAxes:
     """The feeds, antennas, times and frequencies of `observations`, on which
@@ -178,7 +187,7 @@ def join_models(
 class JonesMatrix(jft.Model):
     """One direction-independent effect: the Jones matrix of every antenna.
 
-    A model from latent parameters to the matrices on `JonesAxes`, shape
+    A model from latent parameters to the matrices on its `axes`, shape
     `(n_pol, n_antenna, n_time, n_frequency)`. The length of the first axis
     says which kind it is:
 
@@ -193,12 +202,19 @@ class JonesMatrix(jft.Model):
     `JonesAxes.times` and `JonesAxes.frequencies` itself, e.g. with
     `jnp.interp`. The latents need names: the domain is a dict.
 
-    `DICalibration` takes any `jft.Model` with this target. This class adds
+    The matrix carries its `axes`, so `DICalibration` knows where every
+    observation finds its antennas, times and frequencies. An effect that a
+    target and its calibrators share has their joint axes,
+    `jones_axes([target, calibrator])`.
+
+    `DICalibration` takes any `jft.Model` with this target; one without
+    `axes` lives on the axes of the observation. This class adds the axes and
     the shape check where the effect is built. Subclass it with a `__call__`,
     or wrap a function like a `jft.Model`:
 
     >>> gain = JonesMatrix(
     ...     lambda x: jnp.exp(log_amplitude(x) + 1j * phase(x)),
+    ...     axes=jones_axes(observation),
     ...     domain=log_amplitude.domain | phase.domain,
     ... )
     """
@@ -207,13 +223,19 @@ class JonesMatrix(jft.Model):
         self,
         call: Callable[[dict[str, Array]], Array] | None = None,
         *,
+        axes: JonesAxes | None = None,
         name: str | None = None,
         **kwargs,
     ):
         super().__init__(call, **kwargs)
-        self.name = name
+        self.axes, self.name = axes, name
         shape = self.target.shape
         if len(shape) != 4 or shape[0] not in (1, 2, 4):
             raise ValueError(
                 f"a Jones matrix is (n_pol, n_antenna, n_time, n_frequency), got {shape}"
+            )
+        if axes is not None and not axes.fits(shape):
+            raise ValueError(
+                f"Jones matrix {shape}, its axes (n_feed, n_antenna, n_time, "
+                f"n_frequency) are {axes.shape}"
             )
