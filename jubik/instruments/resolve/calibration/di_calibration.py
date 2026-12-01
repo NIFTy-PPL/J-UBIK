@@ -15,6 +15,7 @@ effects, for example `J_p = D_p G_p B_p` (leakage, gain, bandpass), each a
 sky coherency.
 """
 
+from collections.abc import Sequence
 from functools import reduce
 from operator import add, or_
 
@@ -22,12 +23,17 @@ import jax
 import jax.numpy as jnp
 import nifty.re as jft
 import numpy as np
+from jax import Array
+from numpy.typing import ArrayLike
 
 from ..data.observation import Observation
 from .jones import coherency_products, jones_axes
 
+# A 2x2 matrix as its non-zero elements, `{(a, b): J_ab}`, see `_elements`
+Elements = dict[tuple[int, int], Array]
 
-def _elements(jones, n_feed):
+
+def _elements(jones: Array, n_feed: int) -> Elements:
     """`{(a, b): J_ab}` of one effect `(n_pol, ...)`, zero elements left out."""
     if len(jones) == n_feed**2 > 1:
         return {
@@ -36,7 +42,7 @@ def _elements(jones, n_feed):
     return {(a, a): jones[a % len(jones)] for a in range(n_feed)}
 
 
-def _matmul(m, n):
+def _matmul(m: Elements, n: Elements) -> Elements:
     out = {}
     for (a, c), u in m.items():
         for (c_, b), v in n.items():
@@ -49,7 +55,7 @@ class DICalibration(jft.Model):
     """The sky coherency as the antennas measure it, `J_p B_pq J_q^H`.
 
     The Jones matrix of antenna `p` is the product of `jones_matrices` in the
-    order of the dict, at the time and the frequencies of the visibility. The
+    order of the list, at the time and the frequencies of the visibility. The
     last entry acts first on the signal, the first entry sits next to the
     correlator. `p` is `ant1` of the row, `q` is `ant2`. If no entry is full,
     the visibility `ab` reduces to `g_pa * B_ab * conj(g_qb)`.
@@ -60,10 +66,10 @@ class DICalibration(jft.Model):
         Provides the antennas, times, frequencies and polarizations of the
         data, see `jones_axes`. Baselines must share their time stamps: the
         time axis has one entry per distinct time.
-    jones_matrices: dict[str, jft.Model]
-        The effects by name, in the order of the matrix product. Each has the
-        target of a `JonesMatrix`.
-    sky_coherency: jft.Model | array
+    jones_matrices: Sequence[jft.Model]
+        The effects in the order of the matrix product. Each has the target
+        of a `JonesMatrix`.
+    sky_coherency: jft.Model | ArrayLike
         The uncorrupted model visibilities in the products of
         `coherency_products(observation, full_coherency)`: the data's products,
         or with `full_coherency` all products of the feed basis, which a full
@@ -81,27 +87,34 @@ class DICalibration(jft.Model):
 
     Examples
     --------
-    >>> vis = DICalibration(obs, {"D": leakage, "G": gain, "B": bandpass}, response)
+    >>> vis = DICalibration(obs, [leakage, gain, bandpass], response)  # J = D G B
     >>> lh = build_likelihood(obs, vis)
 
     Leakage on data with the parallel hands only, RR and LL; the response also
     predicts RL and LR:
 
     >>> response = interferometry_response(obs, grid, backend, full_coherency=True)
-    >>> vis = DICalibration(obs, {"D": leakage, "G": gain}, response)
+    >>> vis = DICalibration(obs, [leakage, gain], response)
     """
 
-    def __init__(self, observation: Observation, jones_matrices, sky_coherency):
+    def __init__(
+        self,
+        observation: Observation,
+        jones_matrices: Sequence[jft.Model],
+        sky_coherency: jft.Model | ArrayLike,
+    ):
         axes = jones_axes(observation)
         n_feed = len(axes.feeds)
         labels = observation.polarization_labels
         if not isinstance(sky_coherency, jft.Model):  # a model without latents
             fixed = sky_coherency
             sky_coherency = jft.Model(lambda x: fixed, domain={}, init=lambda key: {})
-        models = [*jones_matrices.values(), sky_coherency]
+        jones_matrices = list(jones_matrices)
+        models = [*jones_matrices, sky_coherency]
         if not jones_matrices or not all(isinstance(m.domain, dict) for m in models):
             raise ValueError("needs Jones matrices, and named latents for all models")
-        for name, jones in jones_matrices.items():
+        for position, jones in enumerate(jones_matrices):
+            name = getattr(jones, "name", None) or position
             n_pol, *shape = jones.target.shape
             # shortcut: one feed in the bookkeeping, needs the feed basis (R, L) for one hand
             if n_pol == 4 and n_feed == 1:
@@ -139,7 +152,7 @@ class DICalibration(jft.Model):
         feed = axes.feeds.index
         self._products = [(feed(label[0]), feed(label[-1])) for label in labels]
         self._sky_row = {(feed(l[0]), feed(l[-1])): k for k, l in enumerate(sky_labels)}
-        full = any(m.target.shape[0] == n_feed**2 > 1 for m in jones_matrices.values())
+        full = any(m.target.shape[0] == n_feed**2 > 1 for m in jones_matrices)
         if full and len(sky_labels) != n_feed**2:
             raise ValueError(
                 f"a full Jones matrix mixes the feeds {axes.feeds}: the sky coherency "
@@ -152,22 +165,24 @@ class DICalibration(jft.Model):
         self._ant2 = np.searchsorted(axes.antennas, positions.ant2)
         self._time = np.searchsorted(axes.times, positions.time)
         self._n_feed, self._cube = n_feed, axes.shape[1:3]
-        self.jones_matrices = dict(jones_matrices)
+        self.jones_matrices = jones_matrices
         self.sky_coherency = sky_coherency
 
-        def init(key):  # nifty's `|` of initializers fails on callable ones
+        # nifty's `|` of initializers fails on callable ones
+        def init(key: Array) -> dict[str, Array]:
             keys = jax.random.split(key, len(models))
             return reduce(or_, (m.init(k) for m, k in zip(models, keys)))
 
         super().__init__(domain=domain, init=init)
 
-    def __call__(self, x):
+    def __call__(self, x: dict[str, Array]) -> Array:
         # A matrix is the dict `{(a, b): J_ab}` of its non-zero elements, so XLA
         # sees elementwise products only. An einsum over 2x2 is 20 times slower.
-        effects = (_elements(j(x), self._n_feed) for j in self.jones_matrices.values())
+        effects = (_elements(j(x), self._n_feed) for j in self.jones_matrices)
         jones = reduce(_matmul, effects)
 
-        def rows(element, ant):  # (n_antenna|1, n_time|1, n_freq|1) -> (n_row, n_freq|1)
+        # (n_antenna|1, n_time|1, n_freq|1) -> (n_row, n_freq|1)
+        def rows(element: Array, ant: np.ndarray) -> Array:
             element = jnp.broadcast_to(element, self._cube + element.shape[2:])
             return element[ant, self._time]
 
@@ -175,7 +190,8 @@ class DICalibration(jft.Model):
         jones2 = {k: rows(v, self._ant2).conj() for k, v in jones.items()}
         sky = self.sky_coherency(x)
 
-        def measured(a, b):  # sum over c, d of J_p[a, c] B[c, d] conj(J_q[b, d])
+        # sum over c, d of J_p[a, c] B[c, d] conj(J_q[b, d])
+        def measured(a: int, b: int) -> Array:
             terms = (
                 u * sky[self._sky_row[c, d]] * v
                 for (a_, c), u in jones1.items() if a_ == a
