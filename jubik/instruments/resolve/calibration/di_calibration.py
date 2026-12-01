@@ -17,9 +17,8 @@ sky coherency.
 
 from collections.abc import Sequence
 from functools import reduce
-from operator import add, or_
+from operator import add
 
-import jax
 import jax.numpy as jnp
 import nifty.re as jft
 import numpy as np
@@ -27,7 +26,7 @@ from jax import Array
 from numpy.typing import ArrayLike
 
 from ..data.observation import Observation
-from .jones import coherency_products, jones_axes
+from .jones import coherency_products, join_models, jones_axes
 
 # A 2x2 matrix as its non-zero elements, `{(a, b): J_ab}`, see `_elements`
 Elements = dict[tuple[int, int], Array]
@@ -110,9 +109,9 @@ class DICalibration(jft.Model):
             fixed = sky_coherency
             sky_coherency = jft.Model(lambda x: fixed, domain={}, init=lambda key: {})
         jones_matrices = list(jones_matrices)
-        models = [*jones_matrices, sky_coherency]
-        if not jones_matrices or not all(isinstance(m.domain, dict) for m in models):
-            raise ValueError("needs Jones matrices, and named latents for all models")
+        if not jones_matrices:
+            raise ValueError("needs Jones matrices")
+        domain, init = join_models([*jones_matrices, sky_coherency])
         for position, jones in enumerate(jones_matrices):
             name = getattr(jones, "name", None) or position
             n_pol, *shape = jones.target.shape
@@ -141,13 +140,6 @@ class DICalibration(jft.Model):
                 f"sky coherency {shape}, data {observation.vis.shape}, "
                 f"full coherency {coherency_products(observation, True)}"
             )
-        domain = {}
-        for model in models:
-            clash = [k for k, v in model.domain.items() if domain.get(k, v) != v]
-            if clash:
-                raise ValueError(f"the latents {clash} have two shapes")
-            domain |= model.domain
-
         # the visibility `k` is the product of the feeds `a` of ant1, `b` of ant2
         feed = axes.feeds.index
         self._products = [(feed(label[0]), feed(label[-1])) for label in labels]
@@ -167,11 +159,6 @@ class DICalibration(jft.Model):
         self._n_feed, self._cube = n_feed, axes.shape[1:3]
         self.jones_matrices = jones_matrices
         self.sky_coherency = sky_coherency
-
-        # nifty's `|` of initializers fails on callable ones
-        def init(key: Array) -> dict[str, Array]:
-            keys = jax.random.split(key, len(models))
-            return reduce(or_, (m.init(k) for m, k in zip(models, keys)))
 
         super().__init__(domain=domain, init=init)
 
