@@ -226,6 +226,30 @@ def test_response_StokesI(freqs):
     assert_allclose(vis_finufft, vis_expected)
 
 
+@pmp("pol_channels", (("LL", "RR"), ("XX", "YY")))
+def test_response_full_coherency_adds_the_cross_hands(pol_channels):
+    freqs = np.array([1e9, 1.3e9])
+    grid, obs, _, _ = setup_grid_obs_response(("I", "Q", "U", "V"), pol_channels, freqs)
+    settings = rve.parse.FinufftSettings(epsilon=1e-9)
+    sky = jnp.asarray(np.random.default_rng(1).normal(size=grid.shape))
+
+    data = rve.interferometry_response(obs, grid, settings)(sky)
+    full = rve.interferometry_response(obs, grid, settings, full_coherency=True)(sky)
+
+    labels = rve.calibration.coherency_products(obs, full_coherency=True)
+    assert labels[:2] == pol_channels
+    assert full.shape == (4,) + obs.vis.shape[1:]
+    assert_allclose(full[:2], data)
+    # the cross hands are the response of an observation that stores them
+    cross = labels[2:]
+    pol_type = ju.polarization.PolarizationType(cross)
+    vis = np.zeros((2,) + obs.vis.shape[1:], obs.vis.dtype)
+    cross_obs = rve.Observation(
+        obs.antenna_positions, vis, np.ones(vis.shape), pol_type.get_legacy_polarization(), obs.freq
+    )
+    assert_allclose(full[2:], rve.interferometry_response(cross_obs, grid, settings)(sky))
+
+
 def make_binned_grid(spectral):
     return ju.Grid(
         spatial=ju.wcs.WcsAstropy(

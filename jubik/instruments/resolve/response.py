@@ -32,6 +32,7 @@ from .conventions import (
 )
 from .data.data_modify.frequency import restrict_by_freq
 from .data.data_modify.time import restrict_by_time
+from .calibration.jones import coherency_products
 from .data.observation import Observation
 from .parse.response import CufinufftSettings, Ducc0Settings, FinufftSettings
 from .util import calculate_phase_offset_to_image_center
@@ -104,6 +105,7 @@ def interferometry_response(
     backend_settings: Union[Ducc0Settings, FinufftSettings, CufinufftSettings],
     beam: Array | None = None,
     sky_key: str | None = None,
+    full_coherency: bool = False,
 ) -> jft.Model:
     """Build the Stokes gridding and data-polarization conversion chain.
 
@@ -114,7 +116,8 @@ def interferometry_response(
     The gridding stage maps each real Stokes sky component independently to
     complex visibilities of that same Stokes component. It does not mix
     polarization components. A subsequent linear conversion maps the Stokes
-    visibilities to the observation's polarization products, assuming Stokes
+    visibilities to the observation's polarization products, or with
+    `full_coherency` to all products of its feed basis, assuming Stokes
     components omitted from the sky model are zero.
 
     This function currently composes both stages, so its returned callable
@@ -158,6 +161,14 @@ def interferometry_response(
     sky_key: str | None
         The key of the sky in the input, `{sky_key: sky} -> vis`. None takes
         the sky array itself.
+
+    full_coherency: bool
+        Which correlation products the first axis of the output holds.
+        False: the products the data store, e.g. `(RR, LL)`. True: all four
+        products of the data's feeds, the data's products first, e.g.
+        `(RR, LL, RL, LR)`; data that store all four are unchanged.
+        `DICalibration` needs True for a full Jones matrix (leakage) on data
+        without the cross hands RL and LR. See `coherency_products`.
 
     Raises
     ------
@@ -279,7 +290,7 @@ def interferometry_response(
         raise RuntimeError("This should not happen. Please report.")
 
     inp_pol = sky_grid.polarization
-    out_pol = observation.polarization_labels
+    out_pol = coherency_products(observation, full_coherency)
     convert_polarization = build_polarization_conversion(
         inp_pol, out_pol, assume_missing_stokes_zero=True
     )
