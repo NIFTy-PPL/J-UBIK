@@ -11,7 +11,7 @@ from .terms.gain import build_gain
 
 def build_jones_matrices(
     config: CalibrationConfig | None, axes: JonesAxes, prefix: str = ""
-) -> dict[str, JonesMatrix]:
+) -> list[JonesMatrix]:
     """The Jones matrices on `axes`, in the order of the matrix product.
 
     The order is fixed here, not by the YAML, so that reordering the config
@@ -30,11 +30,11 @@ def build_jones_matrices(
 
     Returns
     -------
-    dict[str, JonesMatrix]
-        The terms the config holds by name, for `DICalibration`. Empty without
-        a config.
+    list[JonesMatrix]
+        The terms the config holds, for `DICalibration`. Each has the name of
+        its term, e.g. `"gain"`. Empty without a config.
     """
-    jones = {}
+    jones = []
     if config is not None and config.gain is not None:
-        jones[GAIN_KEY] = build_gain(config.gain, axes, prefix + GAIN_KEY)
+        jones.append(build_gain(config.gain, axes, prefix + GAIN_KEY))
     return jones

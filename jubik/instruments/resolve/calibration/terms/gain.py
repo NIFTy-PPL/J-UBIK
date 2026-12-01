@@ -68,4 +68,4 @@ def build_gain(
 
     models = [m for m in (amplitude, phase) if m is not None]
     domain, init = join_models(models)
-    return JonesMatrix(gain, axes=axes, domain=domain, init=init)
+    return JonesMatrix(gain, axes=axes, name=GAIN_KEY, domain=domain, init=init)
