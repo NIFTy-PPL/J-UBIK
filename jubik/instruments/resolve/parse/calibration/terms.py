@@ -12,7 +12,10 @@ from .registry import ANTENNAS_KEY, MODELS
 REFERENCE_ANTENNA_KEY = "reference_antenna"
 AMPLITUDE_KEY = "amplitude"
 PHASE_KEY = "phase"
+REFERENCE_FREQUENCY_KEY = "reference_frequency"
 GAIN_KEY = "gain"
+BANDPASS_KEY = "bandpass"
+DELAY_KEY = "delay"
 
 
 def _parse_models(raw: dict, where: str) -> dict:
@@ -62,15 +65,16 @@ class AntennaModelsConfig:
 
 
 @dataclass(frozen=True)
-class GainConfig:
-    """The `gain` entry of `calibration`.
+class AmplitudePhaseConfig:
+    """A term of the form `exp(amplitude + 1j * phase)`: the gain over time,
+    the bandpass over frequency.
 
     Parameters
     ----------
     amplitude: AntennaModelsConfig | None
-        The models of the log-amplitude, None for a phase-only gain.
+        The models of the log-amplitude, None for a phase-only term.
     phase: AntennaModelsConfig | None
-        The models of the phase in radians, None for an amplitude-only gain.
+        The models of the phase in radians, None for an amplitude-only term.
     reference_antenna: int | str | None
         The id or the name of the antenna with zero phase. None fixes no
         antenna: the common phase of all antennas is then set by the priors
@@ -81,16 +85,18 @@ class GainConfig:
     phase: AntennaModelsConfig | None
     reference_antenna: int | str | None
 
+    KEY = None  # the key of the term in `calibration`, set by the subclasses
+
     @classmethod
-    def from_yaml_dict(cls, raw: dict) -> "GainConfig":
-        """Parse the `gain` entry of `calibration`.
+    def from_yaml_dict(cls, raw: dict):
+        """Parse the entry of the term in `calibration`.
 
         Raises
         ------
         ValueError
             If a key is unknown, or neither `amplitude` nor `phase` is given.
         """
-        where = f"calibration.{GAIN_KEY}"
+        where = f"calibration.{cls.KEY}"
         known = {AMPLITUDE_KEY, PHASE_KEY, REFERENCE_ANTENNA_KEY}
         if set(raw) - known or not set(raw) & {AMPLITUDE_KEY, PHASE_KEY}:
             raise ValueError(
@@ -106,17 +112,84 @@ class GainConfig:
         return cls(amplitude, phase, raw.get(REFERENCE_ANTENNA_KEY))
 
 
+class GainConfig(AmplitudePhaseConfig):
+    """The `gain` entry of `calibration`: amplitude and phase over time."""
+
+    KEY = GAIN_KEY
+
+
+class BandpassConfig(AmplitudePhaseConfig):
+    """The `bandpass` entry of `calibration`: amplitude and phase over
+    frequency. A `dt` of a model is a width in Hz."""
+
+    KEY = BANDPASS_KEY
+
+
+@dataclass(frozen=True)
+class DelayConfig:
+    """The `delay` entry of `calibration`.
+
+    Parameters
+    ----------
+    delay: AntennaModelsConfig
+        The models of the delay `tau` in seconds, one value per antenna and
+        feed.
+    reference_antenna: int | str | None
+        The id or the name of the antenna with zero delay. None fixes no
+        antenna.
+    reference_frequency: float | None
+        The frequency in Hz at which the phase of the delay is zero. None
+        takes the mean of the frequencies of the data.
+    """
+
+    delay: AntennaModelsConfig
+    reference_antenna: int | str | None
+    reference_frequency: float | None
+
+    @classmethod
+    def from_yaml_dict(cls, raw: dict) -> "DelayConfig":
+        """Parse the `delay` entry of `calibration`.
+
+        Raises
+        ------
+        ValueError
+            If a key is unknown or `delay` is missing.
+        """
+        where = f"calibration.{DELAY_KEY}"
+        known = {DELAY_KEY, REFERENCE_ANTENNA_KEY, REFERENCE_FREQUENCY_KEY}
+        if set(raw) - known or raw.get(DELAY_KEY) is None:
+            raise ValueError(
+                f"{where} takes `{DELAY_KEY}`, `{REFERENCE_ANTENNA_KEY}` and "
+                f"`{REFERENCE_FREQUENCY_KEY}`, got {sorted(raw)}"
+            )
+        reference_frequency = raw.get(REFERENCE_FREQUENCY_KEY)
+        return cls(
+            delay=AntennaModelsConfig.from_yaml_dict(raw[DELAY_KEY], f"{where}.{DELAY_KEY}"),
+            reference_antenna=raw.get(REFERENCE_ANTENNA_KEY),
+            reference_frequency=(
+                None if reference_frequency is None else float(reference_frequency)
+            ),
+        )
+
+
 @dataclass(frozen=True)
 class CalibrationConfig:
-    """The `calibration` entry: one config per term.
+    """The `calibration` entry: one config per term, None for a term that is
+    not there.
 
     Parameters
     ----------
     gain: GainConfig | None
-        The gain, None for no gain.
+        Amplitude and phase over time.
+    bandpass: BandpassConfig | None
+        Amplitude and phase over frequency.
+    delay: DelayConfig | None
+        A phase slope over frequency.
     """
 
-    gain: GainConfig | None
+    gain: GainConfig | None = None
+    bandpass: BandpassConfig | None = None
+    delay: DelayConfig | None = None
 
     @classmethod
     def from_yaml_dict(cls, raw: dict | None) -> "CalibrationConfig | None":
@@ -129,7 +202,11 @@ class CalibrationConfig:
         """
         if raw is None:
             return None
-        if set(raw) - {GAIN_KEY}:
-            raise ValueError(f"calibration knows the term `{GAIN_KEY}`, got {sorted(raw)}")
-        gain = raw.get(GAIN_KEY)
-        return cls(gain=None if gain is None else GainConfig.from_yaml_dict(gain))
+        terms = {GAIN_KEY: GainConfig, BANDPASS_KEY: BandpassConfig, DELAY_KEY: DelayConfig}
+        if set(raw) - set(terms):
+            raise ValueError(f"calibration knows the terms {sorted(terms)}, got {sorted(raw)}")
+        return cls(**{
+            key: config.from_yaml_dict(raw[key])
+            for key, config in terms.items()
+            if raw.get(key) is not None
+        })  # fmt: skip

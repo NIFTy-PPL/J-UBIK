@@ -27,6 +27,24 @@ gets its own copy of every model, with its own latents.
 id or by name. Above, antenna 7 has a phase that wanders three times as far,
 and no constant. The name `antennas` is reserved, no model can have it.
 
+The other terms are built the same way from sections of models:
+
+```yaml
+calibration:
+  bandpass:                         # exp(amplitude + 1j * phase) over frequency
+    reference_antenna: 1
+    amplitude:
+      wiener: {dt: 2.0e6, intercept: [0.0, 0.1], deviations: [0.1, 0.05]}  # dt in Hz
+  delay:                            # exp(2j * pi * (nu - nu_ref) * tau)
+    reference_antenna: 1
+    reference_frequency: 1.0e11     # Hz, default: the mean of the frequencies
+    delay:                          # tau in seconds
+      constant: {prior: [normal, 0.0, 1.0e-9]}
+```
+
+The Jones matrix of an antenna is the product gain, bandpass, delay, whatever
+the order of the entries in the YAML.
+
 The built-in models, see `models.py` for their parameters:
 
 - `constant`: one value.
@@ -52,11 +70,17 @@ from .models import (
 )
 from .registry import ANTENNAS_KEY, MODELS, register_model
 from .terms import (
-    AntennaModelsConfig,
     AMPLITUDE_KEY,
+    BANDPASS_KEY,
+    DELAY_KEY,
     GAIN_KEY,
     PHASE_KEY,
     REFERENCE_ANTENNA_KEY,
+    REFERENCE_FREQUENCY_KEY,
+    AmplitudePhaseConfig,
+    AntennaModelsConfig,
+    BandpassConfig,
     CalibrationConfig,
+    DelayConfig,
     GainConfig,
 )
