@@ -125,8 +125,8 @@ class JonesMatrix(jft.Model):
     An axis the effect does not depend on has length 1: a bandpass has
     `n_time = 1`, a gain that is flat over the band has `n_frequency = 1`.
     An effect with its own time or frequency grid interpolates to
-    `JonesAxes.times` and `observation.freq` itself, see
-    `CalibrationInterpolator`. The latents need names: the domain is a dict.
+    `JonesAxes.times` and `observation.freq` itself, e.g. with
+    `jnp.interp`. The latents need names: the domain is a dict.
 
     `DICalibration` takes any `jft.Model` with this target. This class adds
     the shape check where the effect is built. Subclass it with a `__call__`,
