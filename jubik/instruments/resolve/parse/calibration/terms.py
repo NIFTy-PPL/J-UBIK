@@ -26,8 +26,8 @@ def _parse_models(raw: dict, where: str) -> dict:
 
 
 @dataclass(frozen=True)
-class QuantityConfig:
-    """The models of one real quantity of a term, e.g. the phase of the gain.
+class AntennaModelsConfig:
+    """The models of one section of a term, e.g. the phase of the gain.
 
     Parameters
     ----------
@@ -42,7 +42,7 @@ class QuantityConfig:
     antennas: dict
 
     @classmethod
-    def from_yaml_dict(cls, raw: dict, where: str) -> "QuantityConfig":
+    def from_yaml_dict(cls, raw: dict, where: str) -> "AntennaModelsConfig":
         """Parse a section such as `calibration.gain.phase`.
 
         Raises
@@ -67,9 +67,9 @@ class GainConfig:
 
     Parameters
     ----------
-    amplitude: QuantityConfig | None
+    amplitude: AntennaModelsConfig | None
         The models of the log-amplitude, None for a phase-only gain.
-    phase: QuantityConfig | None
+    phase: AntennaModelsConfig | None
         The models of the phase in radians, None for an amplitude-only gain.
     reference_antenna: int | str | None
         The id or the name of the antenna with zero phase. None fixes no
@@ -77,8 +77,8 @@ class GainConfig:
         alone.
     """
 
-    amplitude: QuantityConfig | None
-    phase: QuantityConfig | None
+    amplitude: AntennaModelsConfig | None
+    phase: AntennaModelsConfig | None
     reference_antenna: int | str | None
 
     @classmethod
@@ -100,7 +100,7 @@ class GainConfig:
         amplitude, phase = (
             None
             if raw.get(key) is None
-            else QuantityConfig.from_yaml_dict(raw[key], f"{where}.{key}")
+            else AntennaModelsConfig.from_yaml_dict(raw[key], f"{where}.{key}")
             for key in (AMPLITUDE_KEY, PHASE_KEY)
         )
         return cls(amplitude, phase, raw.get(REFERENCE_ANTENNA_KEY))

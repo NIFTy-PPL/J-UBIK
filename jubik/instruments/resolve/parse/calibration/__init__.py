@@ -38,11 +38,11 @@ The files follow the two axes of the config:
 from .models import ConstantConfig, WienerConfig
 from .registry import ANTENNAS_KEY, MODELS, register_model
 from .terms import (
+    AntennaModelsConfig,
     AMPLITUDE_KEY,
     GAIN_KEY,
     PHASE_KEY,
     REFERENCE_ANTENNA_KEY,
     CalibrationConfig,
     GainConfig,
-    QuantityConfig,
 )
