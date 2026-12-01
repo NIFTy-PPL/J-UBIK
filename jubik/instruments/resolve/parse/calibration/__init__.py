@@ -72,6 +72,23 @@ correlation products: `interferometry_response(..., full_coherency=True)`.
 A leakage states its `mean` like an amplitude: the leakage that all antennas
 share looks like a polarized sky.
 
+The feed rotation is the one term without models. It is computed from the
+positions of the antennas, the direction of the field and the times:
+
+```yaml
+calibration:
+  feed_rotation:
+    parallactic_angle: 1            # 1 and 0: alt-azimuth mounts
+    elevation: 0
+    antennas:
+      7: {parallactic_angle: 0}     # one equatorial mount
+```
+
+It depends on the direction of the field, so it belongs to one observation
+and is built for each: `build_feed_rotation(config.feed_rotation, observation)`,
+appended to the list of `build_jones_matrices`. It acts first on the signal,
+before the leakage.
+
 The built-in models, see `models.py` for their parameters:
 
 - `constant`: one value.
@@ -100,11 +117,15 @@ from .terms import (
     AMPLITUDE_KEY,
     BANDPASS_KEY,
     DELAY_KEY,
+    ELEVATION_KEY,
+    FEED_ROTATION_KEY,
     GAIN_KEY,
     IMAG_KEY,
     LEAKAGE_KEY,
+    PARALLACTIC_ANGLE_KEY,
     PHASE_KEY,
     REAL_KEY,
+    RECEPTOR_ANGLE_KEY,
     REFERENCE_ANTENNA_KEY,
     REFERENCE_FREQUENCY_KEY,
     AmplitudePhaseConfig,
@@ -112,6 +133,7 @@ from .terms import (
     BandpassConfig,
     CalibrationConfig,
     DelayConfig,
+    FeedRotationConfig,
     GainConfig,
     LeakageConfig,
 )

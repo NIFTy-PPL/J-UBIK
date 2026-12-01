@@ -21,6 +21,10 @@ GAIN_KEY = "gain"
 BANDPASS_KEY = "bandpass"
 DELAY_KEY = "delay"
 LEAKAGE_KEY = "leakage"
+FEED_ROTATION_KEY = "feed_rotation"
+PARALLACTIC_ANGLE_KEY = "parallactic_angle"
+ELEVATION_KEY = "elevation"
+RECEPTOR_ANGLE_KEY = "receptor_angle"
 REAL_KEY = "real"
 IMAG_KEY = "imag"
 
@@ -248,6 +252,84 @@ class LeakageConfig:
 
 
 @dataclass(frozen=True)
+class FeedRotationConfig:
+    """The `feed_rotation` entry of `calibration`: how the feeds of an antenna
+    turn against the sky while it tracks a source.
+
+    The angle of the feeds is
+
+        psi = parallactic_angle * q + elevation * e + receptor_angle
+
+    with the parallactic angle `q` and the elevation `e` of the source at the
+    antenna. The coefficients say how the antenna is mounted:
+
+    ==================  =================  =========
+    mount               parallactic_angle  elevation
+    ==================  =================  =========
+    alt-azimuth         1                  0
+    equatorial          0                  0
+    Nasmyth, right arm  1                  1
+    Nasmyth, left arm   1                  -1
+    ==================  =================  =========
+
+    Nothing is inferred from the names or the MOUNT column of the antennas.
+
+    Parameters
+    ----------
+    parallactic_angle: float
+        The coefficient of the parallactic angle.
+    elevation: float
+        The coefficient of the elevation.
+    receptor_angle: float
+        The angle of the feeds in the antenna in radians, 0 if not given.
+    antennas: dict[int | str, dict[str, float]]
+        The values of the antennas that differ, by antenna id or name, e.g.
+        `{7: {"parallactic_angle": 0.0}}` for one equatorial mount.
+    """
+
+    parallactic_angle: float
+    elevation: float
+    receptor_angle: float
+    antennas: dict
+
+    @classmethod
+    def from_yaml_dict(cls, raw: dict) -> "FeedRotationConfig":
+        """Parse the `feed_rotation` entry of `calibration`.
+
+        Raises
+        ------
+        ValueError
+            If a key is unknown, or `parallactic_angle` or `elevation` is
+            missing.
+        """
+        where = f"calibration.{FEED_ROTATION_KEY}"
+        keys = {PARALLACTIC_ANGLE_KEY, ELEVATION_KEY, RECEPTOR_ANGLE_KEY}
+        raw = dict(raw)
+        antennas = raw.pop(ANTENNAS_KEY, None) or {}
+        if set(raw) - keys or not {PARALLACTIC_ANGLE_KEY, ELEVATION_KEY} <= set(raw):
+            raise ValueError(
+                f"{where} takes `{PARALLACTIC_ANGLE_KEY}` and `{ELEVATION_KEY}`, e.g. "
+                f"1 and 0 for an alt-azimuth mount, and optionally "
+                f"`{RECEPTOR_ANGLE_KEY}` and `{ANTENNAS_KEY}`, got {sorted(raw)}"
+            )
+        for antenna, values in antennas.items():
+            if set(values) - keys:
+                raise ValueError(
+                    f"{where}.{ANTENNAS_KEY}.{antenna} takes {sorted(keys)}, "
+                    f"got {sorted(values)}"
+                )
+        return cls(
+            parallactic_angle=float(raw[PARALLACTIC_ANGLE_KEY]),
+            elevation=float(raw[ELEVATION_KEY]),
+            receptor_angle=float(raw.get(RECEPTOR_ANGLE_KEY, 0.0)),
+            antennas={
+                antenna: {key: float(value) for key, value in values.items()}
+                for antenna, values in antennas.items()
+            },
+        )
+
+
+@dataclass(frozen=True)
 class CalibrationConfig:
     """The `calibration` entry: one config per term, None for a term that is
     not there.
@@ -262,12 +344,17 @@ class CalibrationConfig:
         A phase slope over frequency.
     leakage: LeakageConfig | None
         The signal of one feed in the other.
+    feed_rotation: FeedRotationConfig | None
+        The turn of the feeds against the sky. It belongs to one observation
+        and has no latents: `build_feed_rotation` builds it, not
+        `build_jones_matrices`.
     """
 
     gain: GainConfig | None = None
     bandpass: BandpassConfig | None = None
     delay: DelayConfig | None = None
     leakage: LeakageConfig | None = None
+    feed_rotation: FeedRotationConfig | None = None
 
     @classmethod
     def from_yaml_dict(cls, raw: dict | None) -> "CalibrationConfig | None":
@@ -285,6 +372,7 @@ class CalibrationConfig:
             BANDPASS_KEY: BandpassConfig,
             DELAY_KEY: DelayConfig,
             LEAKAGE_KEY: LeakageConfig,
+            FEED_ROTATION_KEY: FeedRotationConfig,
         }
         if set(raw) - set(terms):
             raise ValueError(f"calibration knows the terms {sorted(terms)}, got {sorted(raw)}")
