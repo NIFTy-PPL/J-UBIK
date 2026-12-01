@@ -1,7 +1,7 @@
-"""One real quantity of a term on the feeds, antennas and times of `JonesAxes`.
+"""The models of one section of a term, on the feeds and antennas of `JonesAxes`.
 
 A registered model knows one antenna and one feed, see `models.py`.
-`build_quantity` does what depends on the axes: it hands the models the
+`build_antenna_models` does what depends on the axes: it hands the models the
 times, makes one copy per feed and antenna, gives single antennas their own
 models, and adds the models of a section.
 """
@@ -11,12 +11,15 @@ import nifty.re as jft
 import numpy as np
 from nifty.re import logger
 
-from ..parse.calibration import MODELS, QuantityConfig
+from ..parse.calibration import MODELS, AntennaModelsConfig
 from .jones import JonesAxes, join_models
 
 
-def build_quantity(config: QuantityConfig, axes: JonesAxes, prefix: str) -> jft.Model:
-    """The sum of the models of one quantity, shape `(n_feed, n_antenna, n_time)`.
+def build_antenna_models(
+    config: AntennaModelsConfig, axes: JonesAxes, prefix: str
+) -> jft.Model:
+    """The sum of the models of one section, e.g. the phase of the gain, for
+    every feed and antenna: shape `(n_feed, n_antenna, n_time)`.
 
     The models get the times of `axes` in seconds after the first one.
     """
@@ -49,7 +52,7 @@ def build_quantity(config: QuantityConfig, axes: JonesAxes, prefix: str) -> jft.
         built.append((len(members), stacked))
     order = np.argsort([a for members, _, _ in groups for a in members])
 
-    def quantity(x):
+    def summed(x):
         parts = [
             sum(model(x) for model in stacked)
             if stacked
@@ -59,7 +62,7 @@ def build_quantity(config: QuantityConfig, axes: JonesAxes, prefix: str) -> jft.
         return jnp.concatenate(parts, axis=1)[:, order]
 
     domain, init = join_models([model for _, stacked in built for model in stacked])
-    return jft.Model(quantity, domain=domain, init=init)
+    return jft.Model(summed, domain=domain, init=init)
 
 
 def antenna_index(axes: JonesAxes, antenna: int | str) -> int | None:

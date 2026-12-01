@@ -1,7 +1,7 @@
 """The gain of the antennas: `g = exp(a + 1j * phi)`, a diagonal Jones matrix.
 
 The log-amplitude `a` and the phase `phi` are each a sum of registered models
-over time, see `jubik.instruments.resolve.parse.calibration`. `build_quantity`
+over time, see `jubik.instruments.resolve.parse.calibration`. `build_antenna_models`
 maps the models to the antennas and feeds, `build_gain` joins the two
 quantities and sets the phase of the reference antenna to zero.
 """
@@ -11,7 +11,7 @@ import numpy as np
 
 from ...parse.calibration import AMPLITUDE_KEY, GAIN_KEY, PHASE_KEY, GainConfig
 from ..jones import JonesAxes, JonesMatrix, join_models
-from ..quantity import antenna_index, build_quantity
+from ..antenna_models import antenna_index, build_antenna_models
 
 
 def build_gain(
@@ -28,8 +28,8 @@ def build_gain(
         The feeds, the antennas and the times of the gain, `jones_axes` of
         the observations that share it.
     prefix: str
-        Starts the name of every latent: `<prefix>_<quantity>_<model>`, and
-        `<prefix>_<quantity>_<antenna>_<model>` for an antenna with its own
+        Starts the name of every latent: `<prefix>_<section>_<model>`, and
+        `<prefix>_<section>_<antenna>_<model>` for an antenna with its own
         models.
 
     Returns
@@ -46,7 +46,7 @@ def build_gain(
     amplitude, phase = (
         None
         if section is None
-        else build_quantity(section, axes, f"{prefix}_{key}")
+        else build_antenna_models(section, axes, f"{prefix}_{key}")
         for section, key in ((config.amplitude, AMPLITUDE_KEY), (config.phase, PHASE_KEY))
     )
 
