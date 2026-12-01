@@ -7,7 +7,10 @@ applies them to the model visibilities, see `di_calibration.py`.
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import reduce
+from operator import or_
 
+import jax
 import nifty.re as jft
 import numpy as np
 from jax import Array
@@ -65,6 +68,31 @@ def jones_axes(observation: Observation) -> JonesAxes:
     feed_basis = feeds(observation.polarization_labels)
     antennas = np.unique([positions.ant1, positions.ant2])
     return JonesAxes(feed_basis, antennas, np.unique(positions.time), observation.freq)
+
+
+def join_models(models):
+    """The joint domain and initializer of `models` with named latents.
+
+    Raises
+    ------
+    ValueError
+        If a domain is not a dict, or two models name the same latent with
+        different shapes.
+    """
+    domain = {}
+    for model in models:
+        if not isinstance(model.domain, dict):
+            raise ValueError(f"the latents need names, got the domain {model.domain}")
+        clash = [k for k, v in model.domain.items() if domain.get(k, v) != v]
+        if clash:
+            raise ValueError(f"the latents {clash} have two shapes")
+        domain |= model.domain
+
+    def init(key):  # nifty's `|` of initializers fails on callable ones
+        keys = jax.random.split(key, len(models))
+        return reduce(or_, (m.init(k) for m, k in zip(models, keys)), {})
+
+    return domain, init
 
 
 class JonesMatrix(jft.Model):

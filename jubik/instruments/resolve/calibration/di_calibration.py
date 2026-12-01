@@ -17,9 +17,8 @@ sky coherency.
 
 from collections.abc import Sequence
 from functools import reduce
-from operator import add, or_
+from operator import add
 
-import jax
 import jax.numpy as jnp
 import nifty.re as jft
 import numpy as np
@@ -27,7 +26,7 @@ from jax import Array
 
 from ..coherency import SkyCoherency, correlation_indices
 from ..data.observation import Observation
-from .jones import JonesAxes, jones_axes
+from .jones import JonesAxes, join_models, jones_axes
 
 # the axes of a Jones matrix after n_pol
 AXES = ("antennas", "times", "frequencies")
@@ -85,17 +84,6 @@ def _validate_jones(
                 f"Jones matrix {name} has {s} {axis}, the data have {f}: "
                 f"the axis needs the length 1 or {f}"
             )
-
-
-def _merge_domains(models: Sequence[jft.Model]) -> dict:
-    """One domain of the named latents of all models; a shared name needs one shape."""
-    domain = {}
-    for model in models:
-        clash = [k for k, v in model.domain.items() if domain.get(k, v) != v]
-        if clash:
-            raise ValueError(f"the latents {clash} have two shapes")
-        domain |= model.domain
-    return domain
 
 
 class DICalibration(jft.Model):
@@ -170,15 +158,13 @@ class DICalibration(jft.Model):
                 f"`SkyCoherency` with its `polarization_labels`, got {type(sky_coherency)}"
             )
         jones_matrices = list(jones_matrices)
-        models = [*jones_matrices, sky_coherency]
-        if not jones_matrices or not all(isinstance(m.domain, dict) for m in models):
-            raise ValueError("needs Jones matrices, and named latents for all models")
+        if not jones_matrices:
+            raise ValueError("needs Jones matrices")
+        domain, init = join_models([*jones_matrices, sky_coherency])
         for position, jones in enumerate(jones_matrices):
             _validate_jones(jones, position, axes, labels)
         # each correlation is read by its label, in whatever order the sky holds them
         sky_indices = correlation_indices(sky_coherency, observation)
-        domain = _merge_domains(models)
-
         # the visibility `k` is the product of the feeds `a` of ant1, `b` of ant2
         feed = axes.feeds.index
         self._products = [(feed(label[0]), feed(label[-1])) for label in labels]
@@ -198,11 +184,6 @@ class DICalibration(jft.Model):
         self._n_feed = n_feed
         self.jones_matrices = jones_matrices
         self.sky_coherency = sky_coherency
-
-        # nifty's `|` of initializers fails on callable ones
-        def init(key: Array) -> dict[str, Array]:
-            keys = jax.random.split(key, len(models))
-            return reduce(or_, (m.init(k) for m, k in zip(models, keys)))
 
         super().__init__(domain=domain, init=init)
 
