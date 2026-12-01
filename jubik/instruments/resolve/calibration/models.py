@@ -5,7 +5,7 @@ antenna and one feed at the points it is handed. It knows nothing of the
 antennas, the feeds or the observation: the builder of the term, e.g.
 `build_gain`, makes the copies and maps them to the data.
 
-To add a model, write its config in `parse/calibration.py` and its builder
+To add a model, write its config in `parse/calibration/models.py` and its builder
 here, and register the builder with `register_model`.
 """
 
