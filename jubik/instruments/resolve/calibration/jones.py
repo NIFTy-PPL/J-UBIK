@@ -208,13 +208,15 @@ class JonesMatrix(jft.Model):
     `jones_axes([target, calibrator])`.
 
     `DICalibration` takes any `jft.Model` with this target; one without
-    `axes` lives on the axes of the observation. This class adds the axes and
+    `axes` lives on the axes of the observation. This class adds the axes, a
+    `name` for error messages and for picking the effect out of a list, and
     the shape check where the effect is built. Subclass it with a `__call__`,
     or wrap a function like a `jft.Model`:
 
     >>> gain = JonesMatrix(
     ...     lambda x: jnp.exp(log_amplitude(x) + 1j * phase(x)),
     ...     axes=jones_axes(observation),
+    ...     name="gain",
     ...     domain=log_amplitude.domain | phase.domain,
     ... )
     """

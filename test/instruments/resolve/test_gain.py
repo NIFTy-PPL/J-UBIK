@@ -161,10 +161,10 @@ def test_config_to_likelihood():
     })  # fmt: skip
 
     jones = build_jones_matrices(config, jones_axes(obs), prefix="eb1_")
-    calibration = DICalibration(obs, list(jones.values()), obs.vis)
+    calibration = DICalibration(obs, jones, obs.vis)
     likelihood = build_likelihood(obs, calibration)
 
-    assert list(jones) == ["gain"]
+    assert [j.name for j in jones] == ["gain"]
     start = calibration.init(jax.random.PRNGKey(0))
     assert all(key.startswith("eb1_gain_") for key in start)
     # at latent zero the gain is one: the model visibilities equal the data
@@ -172,7 +172,7 @@ def test_config_to_likelihood():
     assert_allclose(calibration(zero), obs.vis)
     assert likelihood.energy(jft.Vector(zero)) == 0.0
     assert np.isfinite(likelihood.energy(jft.Vector(start)))
-    assert build_jones_matrices(None, jones_axes(obs)) == {}
+    assert build_jones_matrices(None, jones_axes(obs)) == []
 
 
 def test_observations_share_a_gain_on_joint_axes():
@@ -187,24 +187,24 @@ def test_observations_share_a_gain_on_joint_axes():
     })  # fmt: skip
 
     axes = jones_axes([calibrator, target])
-    jones = build_jones_matrices(config, axes)
+    (gain_model,) = build_jones_matrices(config, axes)
     # an effect over the three frequencies of the two observations
     bandpass = RNG.normal(size=(1, 1, 1, 3)) + 1j * RNG.normal(size=(1, 1, 1, 3))
-    jones["bandpass"] = JonesMatrix(
-        lambda x: bandpass, axes=axes, domain={}, init=lambda key: {}
+    bandpass_model = JonesMatrix(
+        lambda x: bandpass, axes=axes, name="bandpass", domain={}, init=lambda key: {}
     )
 
     assert_allclose(axes.antennas, ANTENNAS)
     assert_allclose(axes.times, TIMES)
     assert_allclose(axes.frequencies, [1e11, 1.1e11, 1.2e11])
-    x = random_latents(jones["gain"])
-    gain = np.asarray(jones["gain"](x))  # (feed, antenna, time, 1), one process
+    x = random_latents(gain_model)
+    gain = np.asarray(gain_model(x))  # (feed, antenna, time, 1), one process
     for obs in (calibrator, target):
         # an effect of this observation alone, without `axes`: on its own axes
         scale = RNG.normal(size=(1, 3, 1, 1))
         own = jft.Model(lambda x, scale=scale: scale, domain={}, init=lambda key: {})
-        calibration = DICalibration(obs, [*jones.values(), own], obs.vis)
-        assert calibration.domain == jones["gain"].domain  # the same latents
+        calibration = DICalibration(obs, [gain_model, bandpass_model, own], obs.vis)
+        assert calibration.domain == gain_model.domain  # the same latents
         channels = np.searchsorted(axes.frequencies, obs.freq)
         antenna_effect = gain * bandpass[..., channels]
         antenna_effect[:, np.isin(ANTENNAS, jones_axes(obs).antennas)] *= scale
@@ -214,9 +214,9 @@ def test_observations_share_a_gain_on_joint_axes():
         )
         assert_allclose(calibration(x), j1 * obs.vis * j2.conj())
 
-    with pytest.raises(ValueError, match="the antennas of the data are not on its axes"):
+    with pytest.raises(ValueError, match="gain: the antennas of the data are not on its axes"):
         DICalibration(
-            target, list(build_jones_matrices(config, jones_axes(calibrator)).values()), target.vis
+            target, build_jones_matrices(config, jones_axes(calibrator)), target.vis
         )
 
 

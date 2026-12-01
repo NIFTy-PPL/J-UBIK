@@ -45,9 +45,7 @@ def _elements(jones: Array, n_feed: int) -> Elements:
     return {(a, a): jones[a % len(jones)] for a in range(n_feed)}
 
 
-def _index(
-    axis: np.ndarray, values: np.ndarray, where: str
-) -> np.ndarray | None:
+def _index(axis: np.ndarray, values: np.ndarray, where: str) -> np.ndarray | None:
     """Where `values` sit on the sorted `axis`; None if they are the axis."""
     index = np.minimum(np.searchsorted(axis, values), len(axis) - 1)
     if np.any(axis[index] != values):
@@ -88,8 +86,8 @@ class DICalibration(jft.Model):
         data. Baselines must share their time stamps: the time axis has one
         entry per distinct time.
     jones_matrices: Sequence[jft.Model]
-        The effects in the order of the matrix product. Each has the target
-        of a `JonesMatrix` and is read at the antennas, times and
+        The effects in the order of the matrix product. Each has the
+        target of a `JonesMatrix` and is read at the antennas, times and
         frequencies of the data on its `axes`. A model without `axes` lives
         on `jones_axes(observation)`.
     sky_coherency: jft.Model | ArrayLike
