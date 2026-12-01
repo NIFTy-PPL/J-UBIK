@@ -35,7 +35,7 @@ def build_gain(
     Returns
     -------
     JonesMatrix
-        Diagonal, shape `(n_feed, n_antenna, n_time, 1)`.
+        Diagonal, shape `(n_feed, n_antenna, n_time, 1)`, on `axes`.
 
     Raises
     ------
@@ -68,4 +68,4 @@ def build_gain(
 
     models = [m for m in (amplitude, phase) if m is not None]
     domain, init = join_models(models)
-    return JonesMatrix(gain, domain=domain, init=init)
+    return JonesMatrix(gain, axes=axes, domain=domain, init=init)

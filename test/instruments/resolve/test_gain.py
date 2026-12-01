@@ -11,6 +11,7 @@ from numpy.testing import assert_allclose
 import jubik as ju
 from jubik.instruments.resolve.calibration import (
     DICalibration,
+    JonesMatrix,
     build_gain,
     build_jones_matrices,
     jones_axes,
@@ -189,7 +190,9 @@ def test_observations_share_a_gain_on_joint_axes():
     jones = build_jones_matrices(config, axes)
     # an effect over the three frequencies of the two observations
     bandpass = RNG.normal(size=(1, 1, 1, 3)) + 1j * RNG.normal(size=(1, 1, 1, 3))
-    jones["bandpass"] = jft.Model(lambda x: bandpass, domain={}, init=lambda key: {})
+    jones["bandpass"] = JonesMatrix(
+        lambda x: bandpass, axes=axes, domain={}, init=lambda key: {}
+    )
 
     assert_allclose(axes.antennas, ANTENNAS)
     assert_allclose(axes.times, TIMES)
@@ -197,18 +200,24 @@ def test_observations_share_a_gain_on_joint_axes():
     x = random_latents(jones["gain"])
     gain = np.asarray(jones["gain"](x))  # (feed, antenna, time, 1), one process
     for obs in (calibrator, target):
-        calibration = DICalibration(obs, list(jones.values()), obs.vis, axes)
+        # an effect of this observation alone, without `axes`: on its own axes
+        scale = RNG.normal(size=(1, 3, 1, 1))
+        own = jft.Model(lambda x, scale=scale: scale, domain={}, init=lambda key: {})
+        calibration = DICalibration(obs, [*jones.values(), own], obs.vis)
         assert calibration.domain == jones["gain"].domain  # the same latents
         channels = np.searchsorted(axes.frequencies, obs.freq)
         antenna_effect = gain * bandpass[..., channels]
+        antenna_effect[:, np.isin(ANTENNAS, jones_axes(obs).antennas)] *= scale
         time = np.searchsorted(TIMES, obs.time)
         j1, j2 = (
             antenna_effect[:, np.searchsorted(ANTENNAS, a), time] for a in (obs.ant1, obs.ant2)
         )
         assert_allclose(calibration(x), j1 * obs.vis * j2.conj())
 
-    with pytest.raises(ValueError, match="antennas of the data are not on the axes"):
-        DICalibration(target, list(jones.values()), target.vis, jones_axes(calibrator))
+    with pytest.raises(ValueError, match="the antennas of the data are not on its axes"):
+        DICalibration(
+            target, list(build_jones_matrices(config, jones_axes(calibrator)).values()), target.vis
+        )
 
 
 def test_misfits_raise():
