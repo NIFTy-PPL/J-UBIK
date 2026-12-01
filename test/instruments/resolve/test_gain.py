@@ -34,10 +34,12 @@ ANTENNAS = [0, 2, 5, 7]  # ids with gaps
 TIMES = np.array([5e9, 5e9 + 10, 5e9 + 30])
 
 
-def random_obs(times=TIMES, antennas=ANTENNAS, freqs=(1e11, 1.1e11)):
+def random_obs(
+    times=TIMES, antennas=ANTENNAS, freqs=(1e11, 1.1e11), polarizations=("RR", "LL")
+):
     return generate_random_obs(
         np.array(freqs), N_ROW, [-1e3, 1e3], [-5, 5],
-        ju.polarization.PolarizationType(("RR", "LL")),
+        ju.polarization.PolarizationType(polarizations),
         ant1=RNG.choice(antennas[:-1], N_ROW), ant2=RNG.choice(antennas[1:], N_ROW),
         times=RNG.choice(times, N_ROW), rng=RNG,
     )  # fmt: skip
@@ -319,7 +321,7 @@ def test_misfits_raise():
     with pytest.raises(ValueError, match="taken"):
         register_model("mean", RampConfig)(lambda *args: None)
     with pytest.raises(ValueError, match="term"):
-        CalibrationConfig.from_yaml_dict({"leakage": {}})
+        CalibrationConfig.from_yaml_dict({"gain_typo": {}})
     with pytest.raises(ValueError, match="taken"):
         register_model("constant", RampConfig)(lambda *args: None)
     with pytest.raises(ValueError, match="taken"):

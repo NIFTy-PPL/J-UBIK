@@ -20,6 +20,9 @@ REFERENCE_FREQUENCY_KEY = "reference_frequency"
 GAIN_KEY = "gain"
 BANDPASS_KEY = "bandpass"
 DELAY_KEY = "delay"
+LEAKAGE_KEY = "leakage"
+REAL_KEY = "real"
+IMAG_KEY = "imag"
 
 
 def _parse_models(raw: dict, where: str) -> dict:
@@ -68,22 +71,22 @@ class AntennaModelsConfig:
         where: str
             The path of the section, for error messages.
         has_mean: bool
-            Whether the section has the entry `mean`: an amplitude has it, and
-            has to state it.
+            Whether the section has the entry `mean`: an amplitude and a
+            leakage have it, and have to state it.
 
         Raises
         ------
         ValueError
-            If the section names a model that is not registered, an amplitude
-            states no `mean`, or another section states one.
+            If the section names a model that is not registered, a section
+            with a mean does not state it, or another section states one.
         """
         raw = dict(raw)
         antennas = raw.pop(ANTENNAS_KEY, None) or {}
         if has_mean and MEAN_KEY not in raw:
             raise ValueError(
-                f"{where} needs `{MEAN_KEY}`: the data cannot tell the mean amplitude "
-                f"of the antennas from the flux of the sky. Set it, `[delta, 0.0]`, "
-                f"or learn it as one number, e.g. `[normal, 0.0, 0.1]`"
+                f"{where} needs `{MEAN_KEY}`: the data cannot tell what all antennas "
+                f"share from the sky. Set it, `[delta, 0.0]`, or learn it as one "
+                f"number, e.g. `[normal, 0.0, 0.1]`"
             )
         if not has_mean and MEAN_KEY in raw:
             raise ValueError(
@@ -211,6 +214,40 @@ class DelayConfig:
 
 
 @dataclass(frozen=True)
+class LeakageConfig:
+    """The `leakage` entry of `calibration`: the signal of one feed in the
+    other, a complex number `d` per antenna and feed that is constant.
+
+    Parameters
+    ----------
+    real: AntennaModelsConfig
+        The models of the real part of `d`, and its mean over the antennas.
+    imag: AntennaModelsConfig
+        The same for the imaginary part.
+    """
+
+    real: AntennaModelsConfig
+    imag: AntennaModelsConfig
+
+    @classmethod
+    def from_yaml_dict(cls, raw: dict) -> "LeakageConfig":
+        """Parse the `leakage` entry of `calibration`.
+
+        Raises
+        ------
+        ValueError
+            If a key is unknown, or `real` or `imag` is missing.
+        """
+        where = f"calibration.{LEAKAGE_KEY}"
+        if set(raw) != {REAL_KEY, IMAG_KEY}:
+            raise ValueError(f"{where} takes `{REAL_KEY}` and `{IMAG_KEY}`, got {sorted(raw)}")
+        return cls(*(
+            AntennaModelsConfig.from_yaml_dict(raw[key], f"{where}.{key}", has_mean=True)
+            for key in (REAL_KEY, IMAG_KEY)
+        ))  # fmt: skip
+
+
+@dataclass(frozen=True)
 class CalibrationConfig:
     """The `calibration` entry: one config per term, None for a term that is
     not there.
@@ -223,11 +260,14 @@ class CalibrationConfig:
         Amplitude and phase over frequency.
     delay: DelayConfig | None
         A phase slope over frequency.
+    leakage: LeakageConfig | None
+        The signal of one feed in the other.
     """
 
     gain: GainConfig | None = None
     bandpass: BandpassConfig | None = None
     delay: DelayConfig | None = None
+    leakage: LeakageConfig | None = None
 
     @classmethod
     def from_yaml_dict(cls, raw: dict | None) -> "CalibrationConfig | None":
@@ -240,7 +280,12 @@ class CalibrationConfig:
         """
         if raw is None:
             return None
-        terms = {GAIN_KEY: GainConfig, BANDPASS_KEY: BandpassConfig, DELAY_KEY: DelayConfig}
+        terms = {
+            GAIN_KEY: GainConfig,
+            BANDPASS_KEY: BandpassConfig,
+            DELAY_KEY: DelayConfig,
+            LEAKAGE_KEY: LeakageConfig,
+        }
         if set(raw) - set(terms):
             raise ValueError(f"calibration knows the terms {sorted(terms)}, got {sorted(raw)}")
         return cls(**{

@@ -55,10 +55,22 @@ calibration:
     reference_frequency: 1.0e11     # Hz, default: the mean of the frequencies
     delay:                          # tau in seconds
       constant: {prior: [normal, 0.0, 1.0e-9]}
+  leakage:                          # [[1, d_12], [d_21, 1]], constant
+    real:                           # of d_12 and d_21
+      mean: [delta, 0.0]
+      constant: {prior: [normal, 0.0, 0.05]}
+    imag:
+      mean: [delta, 0.0]
+      constant: {prior: [normal, 0.0, 0.05]}
 ```
 
-The Jones matrix of an antenna is the product gain, bandpass, delay, whatever
-the order of the entries in the YAML.
+The Jones matrix of an antenna is the product gain, bandpass, delay, leakage,
+whatever the order of the entries in the YAML. The leakage acts first on the
+signal. It mixes the feeds, so the response has to predict all four
+correlation products: `interferometry_response(..., full_coherency=True)`.
+
+A leakage states its `mean` like an amplitude: the leakage that all antennas
+share looks like a polarized sky.
 
 The built-in models, see `models.py` for their parameters:
 
@@ -89,7 +101,10 @@ from .terms import (
     BANDPASS_KEY,
     DELAY_KEY,
     GAIN_KEY,
+    IMAG_KEY,
+    LEAKAGE_KEY,
     PHASE_KEY,
+    REAL_KEY,
     REFERENCE_ANTENNA_KEY,
     REFERENCE_FREQUENCY_KEY,
     AmplitudePhaseConfig,
@@ -98,4 +113,5 @@ from .terms import (
     CalibrationConfig,
     DelayConfig,
     GainConfig,
+    LeakageConfig,
 )

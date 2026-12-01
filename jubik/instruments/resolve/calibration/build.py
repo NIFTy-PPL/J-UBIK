@@ -4,10 +4,17 @@
 `terms/`, in the order of the matrix product.
 """
 
-from ..parse.calibration import BANDPASS_KEY, DELAY_KEY, GAIN_KEY, CalibrationConfig
+from ..parse.calibration import (
+    BANDPASS_KEY,
+    DELAY_KEY,
+    GAIN_KEY,
+    LEAKAGE_KEY,
+    CalibrationConfig,
+)
 from .jones import JonesAxes, JonesMatrix
 from .terms.delay import build_delay
 from .terms.gain import build_bandpass, build_gain
+from .terms.leakage import build_leakage
 
 
 def build_jones_matrices(
@@ -15,8 +22,10 @@ def build_jones_matrices(
 ) -> list[JonesMatrix]:
     """The Jones matrices on `axes`, in the order of the matrix product.
 
-    The order is gain, bandpass, delay, fixed here and not by the YAML, so
-    that reordering the config does not change the physics.
+    The order is gain, bandpass, delay, leakage, fixed here and not by the
+    YAML, so that reordering the config does not change the physics. The
+    leakage does not commute with the others: it acts first on the signal,
+    before the electronics of gain, bandpass and delay.
 
     Parameters
     ----------
@@ -41,5 +50,6 @@ def build_jones_matrices(
         (config.gain, build_gain, GAIN_KEY),
         (config.bandpass, build_bandpass, BANDPASS_KEY),
         (config.delay, build_delay, DELAY_KEY),
+        (config.leakage, build_leakage, LEAKAGE_KEY),
     )
     return [build(term, axes, prefix + key) for term, build, key in terms if term is not None]
