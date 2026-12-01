@@ -5,10 +5,12 @@ A `JonesMatrix` models one effect (gain, bandpass, delay, leakage) on the
 applies them to the model visibilities, see `di_calibration.py`.
 """
 
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 import nifty.re as jft
 import numpy as np
+from jax import Array
 
 from ..data.observation import Observation
 
@@ -64,7 +66,9 @@ def jones_axes(observation: Observation) -> JonesAxes:
     return JonesAxes(feeds, antennas, np.unique(positions.time), observation.freq)
 
 
-def coherency_products(observation: Observation, full_coherency: bool = False):
+def coherency_products(
+    observation: Observation, full_coherency: bool = False
+) -> tuple[str, ...]:
     """The correlation products of the model visibilities of `observation`.
 
     The data store some of the products of the two feeds of the antennas,
@@ -102,7 +106,7 @@ def coherency_products(observation: Observation, full_coherency: bool = False):
     return labels + tuple(a + b for a in feeds for b in feeds if a + b not in labels)
 
 
-def _feeds(labels) -> tuple[str, ...]:
+def _feeds(labels: Sequence[str]) -> tuple[str, ...]:
     """The feeds of the products `labels`, in Jones order."""
     for basis in ("I", "RL", "XY"):  # Stokes I is the product "II" of the feed "I"
         if all(set(label) <= set(basis) for label in labels):
@@ -129,17 +133,26 @@ class JonesMatrix(jft.Model):
     `jnp.interp`. The latents need names: the domain is a dict.
 
     `DICalibration` takes any `jft.Model` with this target. This class adds
+    a `name` for error messages and for picking the effect out of a list, and
     the shape check where the effect is built. Subclass it with a `__call__`,
     or wrap a function like a `jft.Model`:
 
     >>> gain = JonesMatrix(
     ...     lambda x: jnp.exp(log_amplitude(x) + 1j * phase(x)),
+    ...     name="gain",
     ...     domain=log_amplitude.domain | phase.domain,
     ... )
     """
 
-    def __init__(self, call=None, **kwargs):
+    def __init__(
+        self,
+        call: Callable[[dict[str, Array]], Array] | None = None,
+        *,
+        name: str | None = None,
+        **kwargs,
+    ):
         super().__init__(call, **kwargs)
+        self.name = name
         shape = self.target.shape
         if len(shape) != 4 or shape[0] not in (1, 2, 4):
             raise ValueError(
