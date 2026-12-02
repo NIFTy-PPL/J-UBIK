@@ -7,12 +7,26 @@ are in `calibration/terms/`.
 
 from dataclasses import dataclass
 
-from .registry import ANTENNAS_KEY, MODELS
+from .....parse.models.distributions.distributions import (
+    ProbabilityConfig,
+    prior_config_factory,
+)
+from .registry import ANTENNAS_KEY, MEAN_KEY, MODELS
 
 REFERENCE_ANTENNA_KEY = "reference_antenna"
 AMPLITUDE_KEY = "amplitude"
 PHASE_KEY = "phase"
+REFERENCE_FREQUENCY_KEY = "reference_frequency"
 GAIN_KEY = "gain"
+BANDPASS_KEY = "bandpass"
+DELAY_KEY = "delay"
+LEAKAGE_KEY = "leakage"
+FEED_ROTATION_KEY = "feed_rotation"
+PARALLACTIC_ANGLE_KEY = "parallactic_angle"
+ELEVATION_KEY = "elevation"
+RECEPTOR_ANGLE_KEY = "receptor_angle"
+REAL_KEY = "real"
+IMAG_KEY = "imag"
 
 
 def _parse_models(raw: dict, where: str) -> dict:
@@ -36,23 +50,54 @@ class AntennaModelsConfig:
     antennas: dict[int | str, dict[str, object]]
         The model configs of the antennas that do not use `models`, by
         antenna id or name.
+    mean: ProbabilityConfig | None
+        The mean of the section over the antennas and its axis, one number
+        per feed: set with `[delta, value]`, or learned with a prior such as
+        `[normal, 0.0, 0.1]`. The models then give the deviations from it.
+        None for a section without this entry: a phase or a delay, where the
+        reference antenna fixes what the data cannot see.
     """
 
     models: dict
     antennas: dict
+    mean: ProbabilityConfig | None = None
 
     @classmethod
-    def from_yaml_dict(cls, raw: dict, where: str) -> "AntennaModelsConfig":
+    def from_yaml_dict(
+        cls, raw: dict, where: str, has_mean: bool = False
+    ) -> "AntennaModelsConfig":
         """Parse a section such as `calibration.gain.phase`.
+
+        Parameters
+        ----------
+        raw: dict
+            The section of the YAML.
+        where: str
+            The path of the section, for error messages.
+        has_mean: bool
+            Whether the section has the entry `mean`: an amplitude and a
+            leakage have it, and have to state it.
 
         Raises
         ------
         ValueError
-            If the section names a model that is not registered.
+            If the section names a model that is not registered, a section
+            with a mean does not state it, or another section states one.
         """
         raw = dict(raw)
         antennas = raw.pop(ANTENNAS_KEY, None) or {}
+        if has_mean and MEAN_KEY not in raw:
+            raise ValueError(
+                f"{where} needs `{MEAN_KEY}`: the data cannot tell what all antennas "
+                f"share from the sky. Set it, `[delta, 0.0]`, or learn it as one "
+                f"number, e.g. `[normal, 0.0, 0.1]`"
+            )
+        if not has_mean and MEAN_KEY in raw:
+            raise ValueError(
+                f"{where} takes no `{MEAN_KEY}`, the reference antenna fixes it"
+            )
         return cls(
+            mean=prior_config_factory(raw.pop(MEAN_KEY)) if has_mean else None,
             models=_parse_models(raw, where),
             antennas={
                 antenna: _parse_models(models, f"{where}.{ANTENNAS_KEY}.{antenna}")
@@ -62,15 +107,17 @@ class AntennaModelsConfig:
 
 
 @dataclass(frozen=True)
-class GainConfig:
-    """The `gain` entry of `calibration`.
+class AmplitudePhaseConfig:
+    """A term of the form `exp(amplitude + 1j * phase)`: the gain over time,
+    the bandpass over frequency.
 
     Parameters
     ----------
     amplitude: AntennaModelsConfig | None
-        The models of the log-amplitude, None for a phase-only gain.
+        The models of the log-amplitude and its mean, None for a phase-only
+        term.
     phase: AntennaModelsConfig | None
-        The models of the phase in radians, None for an amplitude-only gain.
+        The models of the phase in radians, None for an amplitude-only term.
     reference_antenna: int | str | None
         The id or the name of the antenna with zero phase. None fixes no
         antenna: the common phase of all antennas is then set by the priors
@@ -81,16 +128,18 @@ class GainConfig:
     phase: AntennaModelsConfig | None
     reference_antenna: int | str | None
 
+    KEY = None  # the key of the term in `calibration`, set by the subclasses
+
     @classmethod
-    def from_yaml_dict(cls, raw: dict) -> "GainConfig":
-        """Parse the `gain` entry of `calibration`.
+    def from_yaml_dict(cls, raw: dict):
+        """Parse the entry of the term in `calibration`.
 
         Raises
         ------
         ValueError
             If a key is unknown, or neither `amplitude` nor `phase` is given.
         """
-        where = f"calibration.{GAIN_KEY}"
+        where = f"calibration.{cls.KEY}"
         known = {AMPLITUDE_KEY, PHASE_KEY, REFERENCE_ANTENNA_KEY}
         if set(raw) - known or not set(raw) & {AMPLITUDE_KEY, PHASE_KEY}:
             raise ValueError(
@@ -100,23 +149,212 @@ class GainConfig:
         amplitude, phase = (
             None
             if raw.get(key) is None
-            else AntennaModelsConfig.from_yaml_dict(raw[key], f"{where}.{key}")
+            else AntennaModelsConfig.from_yaml_dict(
+                raw[key], f"{where}.{key}", has_mean=key == AMPLITUDE_KEY
+            )
             for key in (AMPLITUDE_KEY, PHASE_KEY)
         )
         return cls(amplitude, phase, raw.get(REFERENCE_ANTENNA_KEY))
 
 
+class GainConfig(AmplitudePhaseConfig):
+    """The `gain` entry of `calibration`: amplitude and phase over time."""
+
+    KEY = GAIN_KEY
+
+
+class BandpassConfig(AmplitudePhaseConfig):
+    """The `bandpass` entry of `calibration`: amplitude and phase over
+    frequency. A `dt` of a model is a width in Hz."""
+
+    KEY = BANDPASS_KEY
+
+
+@dataclass(frozen=True)
+class DelayConfig:
+    """The `delay` entry of `calibration`.
+
+    Parameters
+    ----------
+    delay: AntennaModelsConfig
+        The models of the delay `tau` in seconds, one value per antenna and
+        feed.
+    reference_antenna: int | str | None
+        The id or the name of the antenna with zero delay. None fixes no
+        antenna.
+    reference_frequency: float | None
+        The frequency in Hz at which the phase of the delay is zero. None
+        takes the mean of the frequencies of the data.
+    """
+
+    delay: AntennaModelsConfig
+    reference_antenna: int | str | None
+    reference_frequency: float | None
+
+    @classmethod
+    def from_yaml_dict(cls, raw: dict) -> "DelayConfig":
+        """Parse the `delay` entry of `calibration`.
+
+        Raises
+        ------
+        ValueError
+            If a key is unknown or `delay` is missing.
+        """
+        where = f"calibration.{DELAY_KEY}"
+        known = {DELAY_KEY, REFERENCE_ANTENNA_KEY, REFERENCE_FREQUENCY_KEY}
+        if set(raw) - known or raw.get(DELAY_KEY) is None:
+            raise ValueError(
+                f"{where} takes `{DELAY_KEY}`, `{REFERENCE_ANTENNA_KEY}` and "
+                f"`{REFERENCE_FREQUENCY_KEY}`, got {sorted(raw)}"
+            )
+        reference_frequency = raw.get(REFERENCE_FREQUENCY_KEY)
+        return cls(
+            delay=AntennaModelsConfig.from_yaml_dict(raw[DELAY_KEY], f"{where}.{DELAY_KEY}"),
+            reference_antenna=raw.get(REFERENCE_ANTENNA_KEY),
+            reference_frequency=(
+                None if reference_frequency is None else float(reference_frequency)
+            ),
+        )
+
+
+@dataclass(frozen=True)
+class LeakageConfig:
+    """The `leakage` entry of `calibration`: the signal of one feed in the
+    other, a complex number `d` per antenna and feed that is constant.
+
+    Parameters
+    ----------
+    real: AntennaModelsConfig
+        The models of the real part of `d`, and its mean over the antennas.
+    imag: AntennaModelsConfig
+        The same for the imaginary part.
+    """
+
+    real: AntennaModelsConfig
+    imag: AntennaModelsConfig
+
+    @classmethod
+    def from_yaml_dict(cls, raw: dict) -> "LeakageConfig":
+        """Parse the `leakage` entry of `calibration`.
+
+        Raises
+        ------
+        ValueError
+            If a key is unknown, or `real` or `imag` is missing.
+        """
+        where = f"calibration.{LEAKAGE_KEY}"
+        if set(raw) != {REAL_KEY, IMAG_KEY}:
+            raise ValueError(f"{where} takes `{REAL_KEY}` and `{IMAG_KEY}`, got {sorted(raw)}")
+        return cls(*(
+            AntennaModelsConfig.from_yaml_dict(raw[key], f"{where}.{key}", has_mean=True)
+            for key in (REAL_KEY, IMAG_KEY)
+        ))  # fmt: skip
+
+
+@dataclass(frozen=True)
+class FeedRotationConfig:
+    """The `feed_rotation` entry of `calibration`: how the feeds of an antenna
+    turn against the sky while it tracks a source.
+
+    The angle of the feeds is
+
+        psi = parallactic_angle * q + elevation * e + receptor_angle
+
+    with the parallactic angle `q` and the elevation `e` of the source at the
+    antenna. The coefficients say how the antenna is mounted:
+
+    ==================  =================  =========
+    mount               parallactic_angle  elevation
+    ==================  =================  =========
+    alt-azimuth         1                  0
+    equatorial          0                  0
+    Nasmyth, right arm  1                  1
+    Nasmyth, left arm   1                  -1
+    ==================  =================  =========
+
+    Nothing is inferred from the names or the MOUNT column of the antennas.
+
+    Parameters
+    ----------
+    parallactic_angle: float
+        The coefficient of the parallactic angle.
+    elevation: float
+        The coefficient of the elevation.
+    receptor_angle: float
+        The angle of the feeds in the antenna in radians, 0 if not given.
+    antennas: dict[int | str, dict[str, float]]
+        The values of the antennas that differ, by antenna id or name, e.g.
+        `{7: {"parallactic_angle": 0.0}}` for one equatorial mount.
+    """
+
+    parallactic_angle: float
+    elevation: float
+    receptor_angle: float
+    antennas: dict
+
+    @classmethod
+    def from_yaml_dict(cls, raw: dict) -> "FeedRotationConfig":
+        """Parse the `feed_rotation` entry of `calibration`.
+
+        Raises
+        ------
+        ValueError
+            If a key is unknown, or `parallactic_angle` or `elevation` is
+            missing.
+        """
+        where = f"calibration.{FEED_ROTATION_KEY}"
+        keys = {PARALLACTIC_ANGLE_KEY, ELEVATION_KEY, RECEPTOR_ANGLE_KEY}
+        raw = dict(raw)
+        antennas = raw.pop(ANTENNAS_KEY, None) or {}
+        if set(raw) - keys or not {PARALLACTIC_ANGLE_KEY, ELEVATION_KEY} <= set(raw):
+            raise ValueError(
+                f"{where} takes `{PARALLACTIC_ANGLE_KEY}` and `{ELEVATION_KEY}`, e.g. "
+                f"1 and 0 for an alt-azimuth mount, and optionally "
+                f"`{RECEPTOR_ANGLE_KEY}` and `{ANTENNAS_KEY}`, got {sorted(raw)}"
+            )
+        for antenna, values in antennas.items():
+            if set(values) - keys:
+                raise ValueError(
+                    f"{where}.{ANTENNAS_KEY}.{antenna} takes {sorted(keys)}, "
+                    f"got {sorted(values)}"
+                )
+        return cls(
+            parallactic_angle=float(raw[PARALLACTIC_ANGLE_KEY]),
+            elevation=float(raw[ELEVATION_KEY]),
+            receptor_angle=float(raw.get(RECEPTOR_ANGLE_KEY, 0.0)),
+            antennas={
+                antenna: {key: float(value) for key, value in values.items()}
+                for antenna, values in antennas.items()
+            },
+        )
+
+
 @dataclass(frozen=True)
 class CalibrationConfig:
-    """The `calibration` entry: one config per term.
+    """The `calibration` entry: one config per term, None for a term that is
+    not there.
 
     Parameters
     ----------
     gain: GainConfig | None
-        The gain, None for no gain.
+        Amplitude and phase over time.
+    bandpass: BandpassConfig | None
+        Amplitude and phase over frequency.
+    delay: DelayConfig | None
+        A phase slope over frequency.
+    leakage: LeakageConfig | None
+        The signal of one feed in the other.
+    feed_rotation: FeedRotationConfig | None
+        The turn of the feeds against the sky. It belongs to one observation
+        and has no latents: `build_feed_rotation` builds it, not
+        `build_jones_matrices`.
     """
 
-    gain: GainConfig | None
+    gain: GainConfig | None = None
+    bandpass: BandpassConfig | None = None
+    delay: DelayConfig | None = None
+    leakage: LeakageConfig | None = None
+    feed_rotation: FeedRotationConfig | None = None
 
     @classmethod
     def from_yaml_dict(cls, raw: dict | None) -> "CalibrationConfig | None":
@@ -129,7 +367,17 @@ class CalibrationConfig:
         """
         if raw is None:
             return None
-        if set(raw) - {GAIN_KEY}:
-            raise ValueError(f"calibration knows the term `{GAIN_KEY}`, got {sorted(raw)}")
-        gain = raw.get(GAIN_KEY)
-        return cls(gain=None if gain is None else GainConfig.from_yaml_dict(gain))
+        terms = {
+            GAIN_KEY: GainConfig,
+            BANDPASS_KEY: BandpassConfig,
+            DELAY_KEY: DelayConfig,
+            LEAKAGE_KEY: LeakageConfig,
+            FEED_ROTATION_KEY: FeedRotationConfig,
+        }
+        if set(raw) - set(terms):
+            raise ValueError(f"calibration knows the terms {sorted(terms)}, got {sorted(raw)}")
+        return cls(**{
+            key: config.from_yaml_dict(raw[key])
+            for key, config in terms.items()
+            if raw.get(key) is not None
+        })  # fmt: skip

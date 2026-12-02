@@ -59,3 +59,67 @@ class WienerConfig:
             raise ValueError("wiener: `intercept` and `deviations` are [mean, std]")
         return cls(dt, intercept, deviations)
 
+
+@dataclass(frozen=True)
+class PiecewiseConstantConfig:
+    """One independent value per interval of length `dt`: a solution interval.
+
+    The intervals start at the first point and are closed on the left. The
+    value is constant within an interval and jumps at its edge; the values of
+    different intervals are independent.
+
+    Parameters
+    ----------
+    dt: float
+        The length of an interval, in the unit of the points (seconds for a
+        gain).
+    prior: ProbabilityConfig
+        The prior of every value, e.g. `[normal, 0.0, 1.0]`.
+    """
+
+    dt: float
+    prior: ProbabilityConfig
+
+    @classmethod
+    def from_yaml_dict(cls, raw: dict) -> "PiecewiseConstantConfig":
+        dt = float(raw["dt"])
+        if dt <= 0:
+            raise ValueError(f"piecewise_constant: `dt` must be positive, got {dt}")
+        return cls(dt=dt, prior=prior_config_factory(raw["prior"]))
+
+
+@dataclass(frozen=True)
+class OrnsteinUhlenbeckConfig:
+    """A stationary process that wanders around `mean` and forgets its past.
+
+    The value at one point has the standard deviation `std` around `mean`.
+    Two values a lag `t` apart have the correlation `exp(-t / correlation_time)`.
+    In terms of a relaxation rate and a volatility: `rate = 1 / correlation_time`
+    and `volatility = std * sqrt(2 / correlation_time)`.
+
+    Parameters
+    ----------
+    mean: float
+        The value the process returns to.
+    std: float
+        The standard deviation of the process at any one point.
+    correlation_time: float
+        The lag over which the correlation drops to 1/e, in the unit of the
+        points (seconds for a gain).
+    """
+
+    mean: float
+    std: float
+    correlation_time: float
+
+    @classmethod
+    def from_yaml_dict(cls, raw: dict) -> "OrnsteinUhlenbeckConfig":
+        mean, std, correlation_time = (
+            float(raw[key]) for key in ("mean", "std", "correlation_time")
+        )
+        if std <= 0 or correlation_time <= 0:
+            raise ValueError(
+                "ornstein_uhlenbeck: `std` and `correlation_time` must be positive, "
+                f"got {std} and {correlation_time}"
+            )
+        return cls(mean, std, correlation_time)
