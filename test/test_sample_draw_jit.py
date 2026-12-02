@@ -65,6 +65,31 @@ def test_on_takes_static_cg_without_the_name():
     assert on["cg_kwargs"] == without_name
 
 
+@pytest.mark.parametrize("jit", [True, False])
+def test_optimize_kl_kwargs_keep_the_jitted_draw_together(jit):
+    import inspect
+
+    parser = MinimizationParser(_config(jit=jit), n_dof=10, verbose=False)
+    kwargs = parser.optimize_kl_kwargs
+    assert set(kwargs) == {
+        "n_samples",
+        "sample_mode",
+        "draw_linear_kwargs",
+        "linear_minimizer_jit",
+        "nonlinearly_update_kwargs",
+        "kl_kwargs",
+        "constants",
+        "point_estimates",
+    }
+    assert set(kwargs) <= set(inspect.signature(jft.optimize_kl).parameters)
+    # both halves of the jitted draw, or neither
+    assert kwargs["linear_minimizer_jit"] is jit
+    cg = kwargs["draw_linear_kwargs"](0).get("cg")
+    assert (cg is jft.conjugate_gradient.static_cg) is jit and (cg is None) is not jit
+    # what the parser produces, unchanged (nonlinearly_update_kwargs included)
+    assert all(value is getattr(parser, key) for key, value in kwargs.items())
+
+
 @pytest.mark.parametrize("value", ["yes", 1, 0.0])
 def test_non_boolean_is_refused(value):
     with pytest.raises(ValueError, match="linear_minimizer_jit"):
@@ -143,3 +168,23 @@ def test_on_compiles_the_draw_once(caplog):
         draw(1)
     compiles = [r.getMessage() for r in caplog.records if "Compiling" in r.getMessage()]
     assert compiles == []
+
+
+def test_optimize_kl_runs_on_the_parser_kwargs():
+    # a plain linear likelihood: optimize_kl vmaps the KL over samples, and
+    # jax_finufft's batching rule needs jax <= 0.10
+    domain = {"a": jft.ShapeWithDtype((5,), float)}
+    model = jft.Model(lambda p: jnp.cumsum(p["a"]), domain=domain)
+    data = jnp.linspace(-1.0, 1.0, 5)
+    likelihood = jft.Gaussian(data, noise_cov_inv=lambda r: r / 0.1**2).amend(model)
+    parser = MinimizationParser(_config(jit=True), n_dof=5, verbose=False)
+    position = jft.Vector(jft.random_like(jax.random.PRNGKey(6), likelihood.domain))
+    samples, state = jft.optimize_kl(
+        likelihood,
+        position,
+        key=jax.random.PRNGKey(7),
+        n_total_iterations=1,
+        **parser.optimize_kl_kwargs,
+    )
+    assert len(samples) == 2 * 2  # n_samples, mirrored
+    assert np.all(np.isfinite(_flat(samples.samples)))

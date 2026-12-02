@@ -780,6 +780,12 @@ class MinimizationParser:
     point_estimates : Callable[[int], tuple | None]
         Function returning a tuple of point estimate domain keys for each
         iteration.
+    optimize_kl_kwargs : dict
+        All of the above for `jft.optimize_kl`, to unpack in one go:
+        `jft.optimize_kl(likelihood, position, key=key,
+        **parser.optimize_kl_kwargs, ...)`. It keeps the two halves of the
+        jitted linear sample draw (`linear_minimizer_jit` and the `static_cg`
+        in `draw_linear_kwargs`) together.
     """
 
     def __init__(self, config, n_dof=None, verbose=True):
@@ -812,3 +818,16 @@ class MinimizationParser:
                 config, verbose=verbose)
         else:
             self.point_estimates = lambda iteration: None
+
+    @property
+    def optimize_kl_kwargs(self) -> dict:
+        return dict(
+            n_samples=self.n_samples,
+            sample_mode=self.sample_mode,
+            draw_linear_kwargs=self.draw_linear_kwargs,
+            linear_minimizer_jit=self.linear_minimizer_jit,
+            nonlinearly_update_kwargs=self.nonlinearly_update_kwargs,
+            kl_kwargs=self.kl_kwargs,
+            constants=self.constants,
+            point_estimates=self.point_estimates,
+        )
