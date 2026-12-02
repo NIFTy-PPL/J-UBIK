@@ -291,34 +291,34 @@ class Observation(BaseObservation):
         auxiliary_tables=None,
     ):
         if not isinstance(polarization, Polarization):
-            raise RuntimeError(
+            raise TypeError(
                 f"Polarization metadata must be Polarization; got {type(polarization).__name__}."
             )
         if not isinstance(antenna_positions, AntennaPositions):
-            raise RuntimeError(
+            raise TypeError(
                 f"Antenna positions must be AntennaPositions; got {type(antenna_positions).__name__}."
             )
         nrows = len(antenna_positions)
         if weight.shape != vis.shape:
-            raise RuntimeError("Weights and visibilities must have matching shapes.")
+            raise ValueError("Weights and visibilities must have matching shapes.")
         if vis.shape != (len(polarization), nrows, len(freq)):
-            raise RuntimeError(
+            raise ValueError(
                 "Visibilities must have axes (polarizations, rows, frequencies) "
                 f"with shape {(len(polarization), nrows, len(freq))}, matching "
                 "the polarization labels, antenna positions, and frequencies; "
                 f"got shape {vis.shape}."
             )
         if not (np.all(weight >= 0.0)):
-            raise RuntimeError('Visibility weights must be nonnegative.')
+            raise ValueError('Visibility weights must be nonnegative.')
         if not (np.all(np.isfinite(vis[weight > 0.0]))):
-            raise RuntimeError('Unflagged visibilities must be finite.')
+            raise ValueError('Unflagged visibilities must be finite.')
         if not (np.all(np.isfinite(weight))):
-            raise RuntimeError('Visibility weights must be finite.')
+            raise ValueError('Visibility weights must be finite.')
         if not (np.all(np.diff(freq))):
-            raise RuntimeError('Adjacent frequencies must differ.')
+            raise ValueError('Adjacent frequencies must differ.')
 
         if is_single_precision(vis.dtype) != is_single_precision(weight.dtype):
-            raise RuntimeError("Visibilities and weights must use matching precision.")
+            raise TypeError("Visibilities and weights must use matching precision.")
 
         vis.flags.writeable = False
         weight.flags.writeable = False
@@ -331,16 +331,16 @@ class Observation(BaseObservation):
 
         if auxiliary_tables is not None:
             if not isinstance(auxiliary_tables, dict):
-                raise RuntimeError(
+                raise TypeError(
                     f"Auxiliary tables must be dict; got {type(auxiliary_tables).__name__}."
                 )
             for kk, vv in auxiliary_tables.items():
                 if not isinstance(vv, AuxiliaryTable):
-                    raise RuntimeError(
+                    raise TypeError(
                         f"Auxiliary table value must be AuxiliaryTable; got {type(vv).__name__}."
                     )
                 if not isinstance(kk, str):
-                    raise RuntimeError(
+                    raise TypeError(
                         f"Table key must be str; got {type(kk).__name__}."
                     )
         self._auxiliary_tables = auxiliary_tables
@@ -613,7 +613,7 @@ def tmin_tmax(*args):
     """
     for index, observation in enumerate(args):
         if not isinstance(observation, Observation):
-            raise RuntimeError(
+            raise TypeError(
                 f"Argument {index} must be an Observation; got {type(observation).__name__}."
             )
     mi = min([np.min(aa.antenna_positions.time) for aa in args])
@@ -635,7 +635,7 @@ def unique_antennas(*args):
     """
     for index, observation in enumerate(args):
         if not isinstance(observation, Observation):
-            raise RuntimeError(
+            raise TypeError(
                 f"Argument {index} must be an Observation; got {type(observation).__name__}."
             )
     antennas = set()
@@ -658,7 +658,7 @@ def unique_times(*args):
     """
     for index, observation in enumerate(args):
         if not isinstance(observation, Observation):
-            raise RuntimeError(
+            raise TypeError(
                 f"Argument {index} must be an Observation; got {type(observation).__name__}."
             )
     times = set()

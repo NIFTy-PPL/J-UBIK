@@ -39,30 +39,30 @@ class AntennaPositions:
     def __init__(self, uvw, ant1=None, ant2=None, time=None):
         if ant1 is None:
             if ant2 is not None or time is not None:
-                raise RuntimeError(
+                raise ValueError(
                     "Antenna 2 indices and times must be absent when antenna 1 indices are absent."
                 )
             if uvw.ndim != 2:
-                raise RuntimeError("UVW coordinates must be two-dimensional.")
+                raise ValueError("UVW coordinates must be two-dimensional.")
             if uvw.shape[1] != 3:
-                raise RuntimeError("UVW coordinates must have three columns.")
+                raise ValueError("UVW coordinates must have three columns.")
         else:
             if not (ant1.shape == ant2.shape == time.shape):
-                raise RuntimeError(
+                raise ValueError(
                     "Antenna indices and times must have matching shapes to have consistent row entries."
                 )
             if uvw.shape != (ant1.size, 3):
-                raise RuntimeError(
+                raise ValueError(
                     "UVW coordinates must have shape (number of data rows, 3)."
                 )
             if not (np.issubdtype(ant1.dtype, np.integer)):
-                raise RuntimeError('Antenna 1 indices must have an integer dtype.')
+                raise TypeError('Antenna 1 indices must have an integer dtype.')
             if not (np.issubdtype(ant2.dtype, np.integer)):
-                raise RuntimeError('Antenna 2 indices must have an integer dtype.')
+                raise TypeError('Antenna 2 indices must have an integer dtype.')
             if not (np.issubdtype(time.dtype, np.floating)):
-                raise RuntimeError('Times must have a floating point dtype.')
+                raise TypeError('Times must have a floating point dtype.')
         if not (np.issubdtype(uvw.dtype, np.floating)):
-            raise RuntimeError('UVW coordinates must have a floating point dtype.')
+            raise TypeError('UVW coordinates must have a floating point dtype.')
         self._uvw, self._time = uvw, time
         self._ant1, self._ant2 = ant1, ant2
         self._t0 = None
@@ -158,13 +158,13 @@ class AntennaPositions:
 
         npol, nrow, nfreq = data.shape
         if nrow != len(self):
-            raise RuntimeError("Data row count must match the antenna positions.")
+            raise ValueError("Data row count must match the antenna positions.")
         if not isinstance(antenna1, int):
-            raise RuntimeError(
+            raise TypeError(
                 f"Antenna 1 index must be int; got {type(antenna1).__name__}."
             )
         if not isinstance(antenna2, int):
-            raise RuntimeError(
+            raise TypeError(
                 f"Antenna 2 index must be int; got {type(antenna2).__name__}."
             )
 

@@ -23,21 +23,21 @@ class AuxiliaryTable:
     """ Auxiliary table from CASA measurement sets."""
     def __init__(self, inp_dict):
         if not isinstance(inp_dict, dict):
-            raise RuntimeError(
+            raise TypeError(
                 f"Auxiliary table input must be dict; got {type(inp_dict).__name__}."
             )
         nrow = None
         for kk, lst in inp_dict.items():
             if not isinstance(kk, str):
-                raise RuntimeError(
+                raise TypeError(
                     f"Table key must be str; got {type(kk).__name__}."
                 )
             if not isinstance(lst, (list, np.ndarray)):
-                raise RuntimeError(f"{kk} neither list nor np.ndarray")
+                raise TypeError(f"{kk} neither list nor np.ndarray")
             if nrow is None:
                 nrow = len(lst)
             if nrow != len(lst):
-                raise RuntimeError("Auxiliary table columns must have matching row counts.")
+                raise ValueError("Auxiliary table columns must have matching row counts.")
         self._dct = inp_dict
         self._eq_attributes = ("_dct",)
 

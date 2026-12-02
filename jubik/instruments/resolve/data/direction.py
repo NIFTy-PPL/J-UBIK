@@ -32,7 +32,7 @@ class Direction:
             reference year of the equinox
         """
         if len(phase_center) != 2:
-            raise RuntimeError("Phase center must contain two coordinates.")
+            raise ValueError("Phase center must contain two coordinates.")
         self._pc = phase_center
         self._e = float(equinox)
         self._n = name
@@ -76,7 +76,7 @@ class Direction:
 class Directions:
     def __init__(self, phase_centers, equinox):
         if phase_centers.ndim != 2 or phase_centers.shape[1] != 2:
-            raise RuntimeError(
+            raise ValueError(
                 "Phase centers must have shape (number of directions, 2), "
                 f"with two coordinates per direction; got shape {phase_centers.shape}."
             )

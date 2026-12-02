@@ -161,26 +161,33 @@ def ms2observations(
     if ms == ".":
         ms = os.getcwd()
     if isinstance(polarizations, list):
+        allowed_labels = ["XX", "YY", "XY", "YX", "LL", "LR", "RL", "RR"]
         for ll in polarizations:
-            if not (ll in ["XX", "YY", "XY", "YX", "LL", "LR", "RL", "RR"]):
-                raise RuntimeError('Unsupported polarization label.')
+            if ll not in allowed_labels:
+                raise ValueError(
+                    f"Unsupported polarization label {ll!r}; expected one of {allowed_labels}."
+                )
         if len(set(polarizations)) != len(polarizations):
-            raise RuntimeError("Polarization labels must be unique.")
+            raise ValueError("Polarization labels must be unique.")
     else:
-        if not (polarizations in ["stokesi", "stokesiavg", "all"]):
-            raise RuntimeError('Polarization selection must be stokesi, stokesiavg, or all.')
+        if polarizations not in ["stokesi", "stokesiavg", "all"]:
+            raise ValueError("Polarization selection must be stokesi, stokesiavg, or all.")
     if not isinstance(channels, (slice, list)):
-        raise RuntimeError(
+        raise TypeError(
             f"Channel selection must be a slice or list; got {type(channels).__name__}."
         )
     if not isinstance(spectral_window, int):
-        raise RuntimeError(
+        raise TypeError(
             f"Spectral window index must be int; got {type(spectral_window).__name__}."
         )
-    if not (spectral_window >= 0):
-        raise RuntimeError('Spectral window index must be nonnegative.')
-    if not (spectral_window < ms_n_spectral_windows(ms)):
-        raise RuntimeError('Spectral window index exceeds the available spectral windows.')
+    if spectral_window < 0:
+        raise ValueError(f"Spectral window index {spectral_window} must be nonnegative.")
+    n_spectral_windows = ms_n_spectral_windows(ms)
+    if spectral_window >= n_spectral_windows:
+        raise ValueError(
+            f"Spectral window index {spectral_window} is out of range "
+            f"for {n_spectral_windows} available windows."
+        )
     # /Input checks
 
     # Polarization
@@ -248,7 +255,7 @@ def ms2observations(
 
 def _ms2resolve_transpose(arr):
     if arr.ndim != 3:
-        raise RuntimeError("Measurement-set data must be three-dimensional.")
+        raise ValueError("Measurement-set data must be three-dimensional.")
     return np.ascontiguousarray(np.transpose(arr, (2, 0, 1)))
 
 
@@ -282,7 +289,7 @@ def read_ms_i(
     ignore_flags,
 ):
     if pol_indices is not None and not isinstance(pol_indices, list):
-        raise RuntimeError(
+        raise TypeError(
             "Polarization indices must be a list or None; "
             f"got {type(pol_indices).__name__}."
         )
@@ -290,7 +297,7 @@ def read_ms_i(
         pol_indices = slice(None)
     if pol_summation:
         if len(pol_indices) != 2:
-            raise RuntimeError("Polarization summation requires two channels.")
+            raise ValueError("Polarization summation requires two channels.")
 
     # Check if data column is available and get shape
     with ms_table(name) as t:
@@ -335,7 +342,7 @@ def read_ms_i(
                     ..., pol_indices
                 ]
                 if twgt.dtype != np.float32:
-                    raise RuntimeError(
+                    raise TypeError(
                         f"Measurement-set weights must have dtype float32; got {twgt.dtype}."
                     )
                 if not fullwgt:
@@ -349,7 +356,7 @@ def read_ms_i(
                     ..., pol_indices
                 ]
                 if tvis.dtype != np.complex64:
-                    raise RuntimeError(
+                    raise TypeError(
                         "Measurement-set visibilities must have dtype complex64; "
                         f"got {tvis.dtype}."
                     )
@@ -365,20 +372,20 @@ def read_ms_i(
 
                 # Polarization summation
                 if twgt.ndim != 3 or tflags.ndim != 3:
-                    raise RuntimeError(
+                    raise ValueError(
                         "Measurement-set weights and flags must have axes "
                         "(rows, channels, polarizations); "
                         f"got shapes {twgt.shape} and {tflags.shape}."
                     )
                 if tflags.dtype != bool:
-                    raise RuntimeError(
+                    raise TypeError(
                         f"Measurement-set flags must have dtype bool; got {tflags.dtype}."
                     )
                 if not ignore_flags:
                     twgt = twgt * (~tflags)
                 if pol_summation:
                     if twgt.shape[2] != 2:
-                        raise RuntimeError(
+                        raise ValueError(
                             "Polarization summation requires two weight channels "
                             f"on axis 2; got {twgt.shape[2]}."
                         )
@@ -430,7 +437,7 @@ def read_ms_i(
                 ptg = None
 
     if wgt.shape != vis.shape:
-        raise RuntimeError("Weights and visibilities must have matching shapes.")
+        raise ValueError("Weights and visibilities must have matching shapes.")
     vis = np.ascontiguousarray(_ms2resolve_transpose(vis))
     wgt = np.ascontiguousarray(_ms2resolve_transpose(wgt))
     vis[wgt == 0] = 0.0
@@ -476,7 +483,7 @@ def _first_pass(
             if not fullwgt:
                 twgt = np.repeat(twgt[:, None], nchan, axis=1)
             if twgt.ndim != 3:
-                raise RuntimeError(
+                raise ValueError(
                     "Measurement-set weights must have three axes "
                     f"(rows, channels, polarizations); got shape {twgt.shape}."
                 )
@@ -495,7 +502,7 @@ def _first_pass(
 
             # Inactive if all polarizations are flagged
             if tflags.ndim != 3:
-                raise RuntimeError(
+                raise ValueError(
                     "Measurement-set flags must have axes "
                     f"(rows, channels, polarizations); got shape {tflags.shape}."
                 )
@@ -526,9 +533,9 @@ def _ms_channels(ms, spectral_window):
     with ms_table(join(ms, "SPECTRAL_WINDOW")) as t:
         freq = t.getcol("CHAN_FREQ", startrow=spectral_window, nrow=1)[0]
     if freq.ndim != 1:
-        raise RuntimeError("Frequencies must be one-dimensional.")
-    if not (len(freq) > 0):
-        raise RuntimeError('The spectral window must contain at least one frequency.')
+        raise ValueError("Frequencies must be one-dimensional.")
+    if len(freq) == 0:
+        raise ValueError("The spectral window must contain at least one frequency.")
     return freq
 
 
