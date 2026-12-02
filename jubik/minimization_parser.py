@@ -454,7 +454,21 @@ def nonlinearly_update_kwargs_factory(
     Raises
     ------
     ValueError
-        If the `xtol` for any iteration is not set.
+        If the `xtol` for any iteration is not set, or if `nonlin_cg_tol` or
+        `nonlin_cg_atol` is set in the same `switches` range as
+        `nonlin_cg_absdelta`.
+
+    Notes
+    -----
+    NIFTy's Newton-CG stops each inner CG at its forcing term
+    ``min(0.5, sqrt(|g|)) * |g|``, with ``|g|`` the 1-norm of the Newton
+    gradient. As ``|g|`` sums over all parameters, that usually means the CG
+    stops once its residual is below half its start, after NIFTy's minimum of
+    6 iterations. Setting `nonlin_cg_tol` or `nonlin_cg_atol` (per `switches`
+    range) replaces the forcing term with the CG's own stop
+    ``max(tol * |g|, atol)``, with NIFTy's defaults (1e-5 and 0) for the unset
+    one. Raise `nonlin_cg_maxiter` along with a tight tol. Unset, the forcing
+    term applies as before.
     """
 
     def nonlinearly_update_kwargs(iteration: int) -> dict:
@@ -497,20 +511,38 @@ def nonlinearly_update_kwargs_factory(
         cg_maxit = get_config_value(
             cg_maxiter_name, mini_cfg[SAMPLES], range_index, default=None)
 
+        cg_kwargs = dict(
+            name=NONLIN_CG,
+            absdelta=cg_delta,
+            tol=cg_tol,
+            atol=cg_atol,
+            miniter=cg_minit,
+            maxiter=cg_maxit,
+        )
+        if cg_tol is not None or cg_atol is not None:
+            if cg_delta is not None:
+                raise ValueError(
+                    f"`{cg_tol_name}`/`{cg_atol_name}` need `{cg_delta_name}` "
+                    f"unset (iteration {iteration + 1}): with it, NIFTy's CG "
+                    f"stops on energy alone and ignores tol and atol."
+                )
+            # NIFTy's Newton-CG passes its forcing term as `resnorm`, which
+            # makes the CG ignore tol/atol; None restores max(tol * |g|, atol).
+            # An unset tol/atol must be left out: None breaks that formula.
+            for key in (TOL, ATOL):
+                if cg_kwargs[key] is None:
+                    del cg_kwargs[key]
+            cg_kwargs["resnorm"] = None
+
         return dict(
             minimize_kwargs=dict(
                 name=NONLIN_NAME,
                 xtol=xtol,
                 miniter=minit,
                 maxiter=maxit,
-                cg_kwargs=dict(
-                    name=NONLIN_CG,
-                    absdelta=cg_delta,
-                    tol=cg_tol,
-                    atol=cg_atol,
-                    miniter=cg_minit,
-                    maxiter=cg_maxit
-                )))
+                cg_kwargs=cg_kwargs,
+            )
+        )
 
     # Checks whether `nonlinearly_update_kwargs` are well-defined before
     # inference and prints their values at each iteration.
