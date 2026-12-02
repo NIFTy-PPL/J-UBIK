@@ -17,9 +17,9 @@ import jax.numpy as jnp
 import numpy as np
 
 from ...parse.calibration import (
-    AMPLITUDE_KEY,
     BANDPASS_KEY,
     GAIN_KEY,
+    LOG_AMPLITUDE_KEY,
     PHASE_KEY,
     AmplitudePhaseConfig,
     BandpassConfig,
@@ -32,7 +32,7 @@ from ..jones import JonesAxes, JonesMatrix, join_models
 def build_gain(
     config: GainConfig, axes: JonesAxes, prefix: str = GAIN_KEY
 ) -> JonesMatrix:
-    """The gain `exp(amplitude + 1j * phase)` of every antenna and feed over time.
+    """The gain `exp(log_amplitude + 1j * phase)` of every antenna and feed over time.
 
     Parameters
     ----------
@@ -65,7 +65,7 @@ def build_gain(
 def build_bandpass(
     config: BandpassConfig, axes: JonesAxes, prefix: str = BANDPASS_KEY
 ) -> JonesMatrix:
-    """The bandpass `exp(amplitude + 1j * phase)` of every antenna and feed
+    """The bandpass `exp(log_amplitude + 1j * phase)` of every antenna and feed
     over frequency.
 
     Parameters
@@ -102,7 +102,7 @@ def _amplitude_phase(
     name: str,
     prefix: str,
 ) -> JonesMatrix:
-    """`exp(amplitude + 1j * phase)` with the models along `coordinate`, the
+    """`exp(log_amplitude + 1j * phase)` with the models along `coordinate`, the
     times or the frequencies of `axes`. `flat_axis` is the axis of the Jones
     matrix the term does not depend on."""
     points = coordinate - coordinate[0]
@@ -110,7 +110,10 @@ def _amplitude_phase(
         None
         if section is None
         else build_antenna_models(section, axes, points, f"{prefix}_{key}")
-        for section, key in ((config.amplitude, AMPLITUDE_KEY), (config.phase, PHASE_KEY))
+        for section, key in (
+            (config.log_amplitude, LOG_AMPLITUDE_KEY),
+            (config.phase, PHASE_KEY),
+        )
     )
     free = free_antennas(axes, config.reference_antenna)
 

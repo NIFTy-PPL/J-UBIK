@@ -4,7 +4,7 @@
 calibration:
   gain:
     reference_antenna: 1            # antenna id or name, its phase is zero
-    amplitude:                      # log-amplitude
+    log_amplitude:
       mean: [delta, 0.0]            # its mean over antennas and times
       constant: {prior: [normal, 0.0, 0.05]}
     phase:                          # radians
@@ -15,11 +15,11 @@ calibration:
           wiener: {dt: 30, intercept: [0.0, 1.0], deviations: [30.0, 10.0]}
 ```
 
-The gain of an antenna and feed is `exp(amplitude + 1j * phase)`. A section
-without `amplitude` gives a phase-only gain, one without `phase` an
-amplitude-only gain.
+The gain of an antenna and feed is `exp(log_amplitude + 1j * phase)`. A
+section without `log_amplitude` gives a phase-only gain, one without `phase`
+an amplitude-only gain.
 
-Every entry of `amplitude` and `phase` names a registered model, see
+Every entry of `log_amplitude` and `phase` names a registered model, see
 `register_model`, and gives its parameters. The models of a section add up:
 above, the phase is a Wiener process plus a constant. Every antenna and feed
 gets its own copy of every model, with its own latents.
@@ -33,7 +33,7 @@ The data cannot see everything, and the config states what is done about it:
 - The same phase on all antennas cancels in every baseline. The phase of the
   `reference_antenna` is zero.
 - A factor on the amplitudes of all antennas looks like a fainter sky. Every
-  `amplitude` therefore states its `mean`, the mean log-amplitude over the
+  `log_amplitude` therefore states its `mean`, the mean log-amplitude over the
   antennas and the times, one number per feed. `[delta, 0.0]` sets it, which
   fits a sky with a free flux. A prior, `[normal, 0.0, 0.1]`, learns it as
   one number, which fits data with a calibrator of known flux. The models of
@@ -45,9 +45,9 @@ The other terms are built the same way from sections of models:
 
 ```yaml
 calibration:
-  bandpass:                         # exp(amplitude + 1j * phase) over frequency
+  bandpass:                         # exp(log_amplitude + 1j * phase) over frequency
     reference_antenna: 1
-    amplitude:
+    log_amplitude:
       mean: [delta, 0.0]            # next to a gain, the gain has the constant
       wiener: {dt: 2.0e6, intercept: [0.0, 0.1], deviations: [0.1, 0.05]}  # dt in Hz
   delay:                            # exp(2j * pi * (nu - nu_ref) * tau)
@@ -114,7 +114,6 @@ from .models import (
 )
 from .registry import ANTENNAS_KEY, MEAN_KEY, MODELS, register_model
 from .terms import (
-    AMPLITUDE_KEY,
     BANDPASS_KEY,
     DELAY_KEY,
     ELEVATION_KEY,
@@ -122,6 +121,7 @@ from .terms import (
     GAIN_KEY,
     IMAG_KEY,
     LEAKAGE_KEY,
+    LOG_AMPLITUDE_KEY,
     PARALLACTIC_ANGLE_KEY,
     PHASE_KEY,
     REAL_KEY,
