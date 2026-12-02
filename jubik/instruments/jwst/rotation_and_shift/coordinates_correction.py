@@ -96,7 +96,6 @@ class CoordinatesCorrectedShiftOnly(jft.Model):
         shift_and_rotation: ShiftAndRotationCorrection,
         pixel_coordinates: np.ndarray,
         pixel_distance: u.Quantity,
-        shape: tuple[Ellipsis],
     ):
         """
         Initialize the ShiftAndRotationCorrection model.
@@ -107,7 +106,8 @@ class CoordinatesCorrectedShiftOnly(jft.Model):
             A model that provides the prior distribution for the shift parameters.
         pixel_coordinates : np.ndarray
             The coordinates of the subsampled data pixels inside the pixel units of the
-            reconstruction array (into which we need to index).
+            reconstruction array (into which we need to index), shape
+            ``(2, n_exposures, ny, nx)``.
         pixel_distance : u.Quantity
             The distances between pixels in units of the reconstructed shift, used to
             transform the scale into pixel units.
@@ -116,7 +116,6 @@ class CoordinatesCorrectedShiftOnly(jft.Model):
 
         self.shift_and_rotation = shift_and_rotation
         self._coordinates = pixel_coordinates
-        self._shape = shape
         self._1_over_pixel_distance = (
             1 / pixel_distance.to(shift_and_rotation.shift_unit).value
         )
@@ -125,7 +124,7 @@ class CoordinatesCorrectedShiftOnly(jft.Model):
 
     def __call__(self, params: dict) -> ArrayLike:
         shift = self.shift_and_rotation.shift(params) * self._1_over_pixel_distance
-        return self._coordinates + shift[self._shape]
+        return self._coordinates + shift.T[..., None, None]  # (n, 2) -> (2, n, 1, 1)
 
 
 class CoordinatesCorrectedShiftAndRotation(jft.Model):
@@ -333,18 +332,18 @@ def build_coordinates_corrected_for_field(
         If `priors` is None, returns a lambda function that returns the
         original coordinates.
         Otherwise, returns an instance of `ShiftAndRotationCorrection` with
-        the specified priors and parameters.
+        the specified priors and parameters. Either gives the coordinates with
+        shape ``(2, n, ny, nx)``: (row, column) first, then one entry per
+        element of `world_coordinates`.
 
     """
     if not isinstance(world_coordinates, list):
         world_coordinates = [world_coordinates]
 
-    fixed_coordinates = np.array(
-        [
-            reconstruction_grid_wcs.world_to_indices_yx(wc)
-            for wc in world_coordinates
-        ]
-    )
+    fixed_coordinates = np.stack(
+        [reconstruction_grid_wcs.world_to_indices_yx(wc) for wc in world_coordinates],
+        axis=1,
+    )  # (2, n, ny, nx)
 
     if shift_and_rotation_correction is None:
         return Coordinates(fixed_coordinates)
@@ -353,24 +352,22 @@ def build_coordinates_corrected_for_field(
     reconstruction_scale = reconstruction_grid_wcs.pixel_scales_yx.to(shift_unit)
 
     if shift_and_rotation_correction.model == CorrectionModel.SHIFT:
-        assert (  # Check that we have the same amount of observations (length of first/0th axis)
+        assert (  # the shift is (n, 2): one row per exposure, axis 1 here
             shift_and_rotation_correction.shift.target.shape
-            == fixed_coordinates.shape[:2]
+            == fixed_coordinates.shape[1::-1]
         )
         assert len(fixed_coordinates.shape) == 4
 
-        shape = (Ellipsis, None, None)
         return CoordinatesCorrectedShiftOnly(
             shift_and_rotation_correction,
             fixed_coordinates,
             reconstruction_scale,
-            shape,
         )
 
     elif shift_and_rotation_correction.model == CorrectionModel.RSHIFT:
-        assert (  # Check that we have the same amount of observations (length of first/0th axis)
+        assert (  # the shift is (n, 2): one row per exposure, axis 1 here
             shift_and_rotation_correction.shift.target.shape
-            == fixed_coordinates.shape[:2]
+            == fixed_coordinates.shape[1::-1]
         )
         assert len(fixed_coordinates.shape) == 4
 

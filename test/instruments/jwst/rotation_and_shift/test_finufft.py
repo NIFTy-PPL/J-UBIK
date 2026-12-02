@@ -172,7 +172,7 @@ def _stacked_centers(out_shape, n_exposures=3):
         c, s = np.cos(theta), np.sin(theta)
         rot = np.array([[c, -s], [s, c]])
         centers.append(np.einsum("ij,j...->i...", rot, base) + 4.0 * i)
-    return np.stack(centers)
+    return np.stack(centers, axis=1)  # (2, n, ny, nx)
 
 
 @pytest.mark.parametrize("algorithm", ["linear", "nufft"])
@@ -193,7 +193,8 @@ def test_stacked_exposures_one_call_matches_per_exposure(algorithm):
     sky_shape, out_shape = (24, 20), (13, 17)
     field = np.random.default_rng(4).normal(size=sky_shape)
     centers = _stacked_centers(out_shape)
-    assert np.any(centers > np.array(sky_shape)[:, None, None])  # masking exercised
+    # masking exercised
+    assert np.any(centers > np.array(sky_shape)[:, None, None, None])
 
     one_call = build_rotation_and_shift(
         {"sky": jax.ShapeDtypeStruct(sky_shape, field.dtype)},
@@ -201,20 +202,24 @@ def test_stacked_exposures_one_call_matches_per_exposure(algorithm):
         {"linear": LinearConfig(), "nufft": NufftConfig()}[algorithm],
     )
     rs = one_call.rotation_and_shift_algorithm
-    per_exposure = lambda f, c: jax.numpy.stack([rs(f, ci) for ci in c])
+    per_exposure = lambda f, c: jax.numpy.stack(
+        [rs(f, c[:, i]) for i in range(c.shape[1])]
+    )
 
     np.testing.assert_allclose(
         one_call({"sky": field}), per_exposure(field, centers), rtol=0, atol=1e-12
     )
 
-    cotangent = np.random.default_rng(5).normal(size=centers.shape[:1] + out_shape)
+    cotangent = np.random.default_rng(5).normal(size=centers.shape[1:])
     _, vjp_one = jax.vjp(rs, field, centers)
     _, vjp_per = jax.vjp(per_exposure, field, centers)
     for g_one, g_per in zip(vjp_one(cotangent), vjp_per(cotangent)):
         np.testing.assert_allclose(g_one, g_per, rtol=0, atol=1e-12)
 
 
-@pytest.mark.parametrize("shape", [(13, 17), (3, 13, 17), (1, 2, 2, 13, 17)], ids=str)
+@pytest.mark.parametrize(
+    "shape", [(13, 17), (3, 13, 17), (3, 2, 13, 17), (1, 2, 2, 13, 17)], ids=str
+)
 def test_bad_coordinate_shape_raises_value_error(shape):
     import jax
 

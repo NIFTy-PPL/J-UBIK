@@ -88,7 +88,7 @@ def _infere_shape_from_domain(
         shape = domain.shape
         if len(shape) not in (3, 4):
             raise ValueError(f"Unexpected shape for {typ}: {shape}.")
-        if shape[-3] != 2:
+        if shape[0] != 2:
             raise ValueError(f"Unexpected coordinate axis for {typ}: {shape}.")
         return shape[-2:]
 
@@ -112,8 +112,9 @@ def build_rotation_and_shift(
         The type of the rotation and shift model: (linear, nufft)
     coordinates: Union[ArrayLike, Callable, CoordinatesCorrectedShiftOnly, CoordinatesCorrectedShiftAndRotation]
         The coordinates of the subsampled data. Precise: The coordinate center
-        of the data pixel. Target shape ``(2, ny, nx)``, or ``(n, 2, ny, nx)``
-        for a stack of exposures, which both algorithms take in one call.
+        of the data pixel. Target shape ``(2, ny, nx)``, or ``(2, n, ny, nx)``
+        for a stack of exposures, (row, column) first; both algorithms take
+        the stack in one call.
 
     Returns
     -------

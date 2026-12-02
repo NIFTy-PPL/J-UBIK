@@ -8,7 +8,6 @@
 from functools import partial
 from typing import Callable
 
-import jax.numpy as jnp
 from jax.scipy.ndimage import map_coordinates
 from numpy.typing import ArrayLike
 
@@ -35,8 +34,9 @@ def build_linear_rotation_and_shift(
     -------
     rotation_shift_subsample : function
         The interpolation function ``(field, subsample_centers_yx) -> out``.
-        ``subsample_centers_yx`` has shape ``(2, *out_shape)`` or, for stacked
-        exposures, ``(n, 2, *out_shape)``; ``out`` drops the coordinate axis.
+        ``subsample_centers_yx`` has shape ``(2, ..., *out_shape)``, the
+        (row, column) axis first as in ``map_coordinates``; ``out`` has shape
+        ``(..., *out_shape)``.
 
     Notes
     -----
@@ -55,7 +55,6 @@ def build_linear_rotation_and_shift(
                 f"subsample_centers_yx trailing shape {actual_shape} "
                 f"does not match out_shape {out_shape}"
             )
-        # (..., 2, ny, nx) -> (2, ..., ny, nx); map_coordinates keeps the leading shape
-        return rotation_and_shift(field, jnp.moveaxis(subsample_centers_yx, -3, 0))
+        return rotation_and_shift(field, subsample_centers_yx)
 
     return rotation_shift_subsample
