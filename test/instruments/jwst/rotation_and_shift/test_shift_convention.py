@@ -64,9 +64,10 @@ def _target_centroids(data_wcs, shifts):
         correction, GRID, [centers] * shifts.shape[0]
     )(params)
     # Evaluate the sky analytically at the corrected sampling positions.
-    src = np.array(GRID.world_to_indices_yx(SOURCE))[:, None, None]
-    scale = GRID.pixel_scales_yx.to_value(u.arcsec)[:, None, None]
-    r2 = (((np.asarray(coords) - src) * scale) ** 2).sum(axis=1)
+    # coords is (2, n, ny, nx): src and scale broadcast over exposures and pixels
+    src = np.array(GRID.world_to_indices_yx(SOURCE))[:, None, None, None]
+    scale = GRID.pixel_scales_yx.to_value(u.arcsec)[:, None, None, None]
+    r2 = (((np.asarray(coords) - src) * scale) ** 2).sum(axis=0)
     image = np.exp(-0.5 * r2 / SIGMA**2)
     norm = image.sum(axis=(1, 2))
     return np.stack(

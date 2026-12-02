@@ -33,7 +33,10 @@ def build_linear_rotation_and_shift(
     Returns
     -------
     rotation_shift_subsample : function
-        The rotation_and_shift function
+        The interpolation function ``(field, subsample_centers_yx) -> out``.
+        ``subsample_centers_yx`` has shape ``(2, ..., *out_shape)``, the
+        (row, column) axis first as in ``map_coordinates``; ``out`` has shape
+        ``(..., *out_shape)``.
 
     Notes
     -----
