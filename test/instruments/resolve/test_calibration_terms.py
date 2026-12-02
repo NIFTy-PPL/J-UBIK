@@ -39,7 +39,7 @@ def test_bandpass_is_exp_of_amplitude_and_phase_over_frequency():
     obs = random_obs(freqs=FREQS)
     config = BandpassConfig.from_yaml_dict({
         "reference_antenna": 5,
-        "amplitude": {"mean": ["delta", 0.0], **CONSTANT},
+        "log_amplitude": {"mean": ["delta", 0.0], **CONSTANT},
         # intervals of 20 GHz: the first two channels share a value
         "phase": {"piecewise_constant": {"dt": 2e10, "prior": ["normal", 0.0, 1.0]}},
     })  # fmt: skip
@@ -51,7 +51,7 @@ def test_bandpass_is_exp_of_amplitude_and_phase_over_frequency():
     assert bandpass.target.shape == (2, len(ANTENNAS), 1, len(FREQS))
     phase = x["bandpass_phase_piecewise_constant"][..., [0, 0, 1]]
     phase[:, ANTENNAS.index(5)] = 0.0
-    amplitude = 0.1 * x["bandpass_amplitude_constant"][..., None]
+    amplitude = 0.1 * x["bandpass_log_amplitude_constant"][..., None]
     amplitude -= amplitude.mean(axis=1, keepdims=True)  # the mean over the antennas is set
     expected = np.exp(amplitude + 1j * phase)
     assert_allclose(bandpass(x)[:, :, 0], expected)
@@ -84,7 +84,7 @@ def test_gain_bandpass_and_delay_on_the_axes_of_two_spectral_windows():
     high = random_obs(freqs=(1.2e11, 1.3e11))
     config = CalibrationConfig.from_yaml_dict({
         "delay": {"reference_antenna": 0, "delay": {"constant": {"prior": ["normal", 0.0, 1e-10]}}},
-        "bandpass": {"amplitude": {"mean": ["delta", 0.0], "wiener": {"dt": 1e10, "intercept": [0.0, 0.1], "deviations": [0.1, 0.05]}}},
+        "bandpass": {"log_amplitude": {"mean": ["delta", 0.0], "wiener": {"dt": 1e10, "intercept": [0.0, 0.1], "deviations": [0.1, 0.05]}}},
         "gain": {"reference_antenna": 0, "phase": {"wiener": {"dt": 10, "intercept": [0.0, 1.0], "deviations": [3.0, 1.0]}}},
     })  # fmt: skip
 
@@ -140,7 +140,7 @@ def test_all_terms_corrupt_the_full_coherency_as_the_matrix_product():
     config = CalibrationConfig.from_yaml_dict({
         "leakage": LEAKAGE,
         "gain": {"reference_antenna": 0, "phase": {"wiener": {"dt": 10, "intercept": [0.0, 1.0], "deviations": [3.0, 1.0]}}},
-        "bandpass": {"amplitude": {"mean": ["delta", 0.0], "wiener": {"dt": 1e10, "intercept": [0.0, 0.1], "deviations": [0.1, 0.05]}}},
+        "bandpass": {"log_amplitude": {"mean": ["delta", 0.0], "wiener": {"dt": 1e10, "intercept": [0.0, 0.1], "deviations": [0.1, 0.05]}}},
         "delay": {"reference_antenna": 0, "delay": {"constant": {"prior": ["normal", 0.0, 1e-10]}}},
     })  # fmt: skip
     axes = jones_axes(obs)

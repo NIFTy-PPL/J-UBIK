@@ -1,6 +1,6 @@
 """The configs of the terms of `calibration`: one Jones matrix each.
 
-A term has sections, e.g. `amplitude` and `phase` of the gain, and every
+A term has sections, e.g. `log_amplitude` and `phase` of the gain, and every
 section names registered models, see `registry.py`. The builders of the terms
 are in `calibration/terms/`.
 """
@@ -14,7 +14,7 @@ from .....parse.models.distributions.distributions import (
 from .registry import ANTENNAS_KEY, MEAN_KEY, MODELS
 
 REFERENCE_ANTENNA_KEY = "reference_antenna"
-AMPLITUDE_KEY = "amplitude"
+LOG_AMPLITUDE_KEY = "log_amplitude"
 PHASE_KEY = "phase"
 REFERENCE_FREQUENCY_KEY = "reference_frequency"
 GAIN_KEY = "gain"
@@ -108,12 +108,12 @@ class AntennaModelsConfig:
 
 @dataclass(frozen=True)
 class AmplitudePhaseConfig:
-    """A term of the form `exp(amplitude + 1j * phase)`: the gain over time,
+    """A term of the form `exp(log_amplitude + 1j * phase)`: the gain over time,
     the bandpass over frequency.
 
     Parameters
     ----------
-    amplitude: AntennaModelsConfig | None
+    log_amplitude: AntennaModelsConfig | None
         The models of the log-amplitude and its mean, None for a phase-only
         term.
     phase: AntennaModelsConfig | None
@@ -124,7 +124,7 @@ class AmplitudePhaseConfig:
         alone.
     """
 
-    amplitude: AntennaModelsConfig | None
+    log_amplitude: AntennaModelsConfig | None
     phase: AntennaModelsConfig | None
     reference_antenna: int | str | None
 
@@ -137,24 +137,24 @@ class AmplitudePhaseConfig:
         Raises
         ------
         ValueError
-            If a key is unknown, or neither `amplitude` nor `phase` is given.
+            If a key is unknown, or neither `log_amplitude` nor `phase` is given.
         """
         where = f"calibration.{cls.KEY}"
-        known = {AMPLITUDE_KEY, PHASE_KEY, REFERENCE_ANTENNA_KEY}
-        if set(raw) - known or not set(raw) & {AMPLITUDE_KEY, PHASE_KEY}:
+        known = {LOG_AMPLITUDE_KEY, PHASE_KEY, REFERENCE_ANTENNA_KEY}
+        if set(raw) - known or not set(raw) & {LOG_AMPLITUDE_KEY, PHASE_KEY}:
             raise ValueError(
-                f"{where} takes `{AMPLITUDE_KEY}` or `{PHASE_KEY}` or both, and "
+                f"{where} takes `{LOG_AMPLITUDE_KEY}` or `{PHASE_KEY}` or both, and "
                 f"`{REFERENCE_ANTENNA_KEY}`, got {sorted(raw)}"
             )
-        amplitude, phase = (
+        log_amplitude, phase = (
             None
             if raw.get(key) is None
             else AntennaModelsConfig.from_yaml_dict(
-                raw[key], f"{where}.{key}", has_mean=key == AMPLITUDE_KEY
+                raw[key], f"{where}.{key}", has_mean=key == LOG_AMPLITUDE_KEY
             )
-            for key in (AMPLITUDE_KEY, PHASE_KEY)
+            for key in (LOG_AMPLITUDE_KEY, PHASE_KEY)
         )
-        return cls(amplitude, phase, raw.get(REFERENCE_ANTENNA_KEY))
+        return cls(log_amplitude, phase, raw.get(REFERENCE_ANTENNA_KEY))
 
 
 class GainConfig(AmplitudePhaseConfig):
