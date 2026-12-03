@@ -77,6 +77,7 @@ def test_optimize_kl_kwargs_keep_the_jitted_draw_together(jit):
         "draw_linear_kwargs",
         "linear_minimizer_jit",
         "nonlinearly_update_kwargs",
+        "nonlinear_minimizer_jit",
         "kl_kwargs",
         "constants",
         "point_estimates",
