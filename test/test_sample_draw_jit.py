@@ -108,10 +108,10 @@ def _likelihood():
         theta = rng.uniform(-0.3, 0.3)
         c, s = np.cos(theta), np.sin(theta)
         centers.append(np.stack([c * y - s * x, s * y + c * x]) + 4.0 * i)
-    centers = np.stack(centers)
-    upper = np.array(sky_shape)[:, None, None]
-    inside = int(np.all((centers >= 0) & (centers <= upper), axis=-3).sum())
-    assert 0 < inside < centers[:, 0].size  # the gather and the mask both work
+    centers = np.stack(centers, axis=1)  # (2, n, ny, nx): the coordinate axis first
+    upper = np.array(sky_shape)[:, None, None, None]
+    inside = int(np.all((centers >= 0) & (centers <= upper), axis=0).sum())
+    assert 0 < inside < centers[0].size  # the gather and the mask both work
     rs = build_nufft_rotation_and_shift(sky_shape, out_shape, capacity=inside + 20)
     domain = {"sky": jft.ShapeWithDtype(sky_shape, float)}
     model = jft.Model(lambda p: rs(jnp.exp(0.3 * p["sky"]), centers), domain=domain)
