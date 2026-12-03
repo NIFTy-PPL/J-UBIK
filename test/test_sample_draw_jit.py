@@ -97,8 +97,8 @@ def test_non_boolean_is_refused(value):
 
 
 def _likelihood():
-    """A Gaussian likelihood of a sky seen through the JWST NUFFT, with its
-    capacity cond: rotated subsample grids, partly outside the sky."""
+    """A Gaussian likelihood of a sky seen through the JWST NUFFT: rotated
+    subsample grids, partly outside the sky."""
     pytest.importorskip("jax_finufft")
     sky_shape, out_shape = (24, 20), (13, 17)
     rng = np.random.default_rng(3)
@@ -111,8 +111,8 @@ def _likelihood():
     centers = np.stack(centers, axis=1)  # (2, n, ny, nx): the coordinate axis first
     upper = np.array(sky_shape)[:, None, None, None]
     inside = int(np.all((centers >= 0) & (centers <= upper), axis=0).sum())
-    assert 0 < inside < centers[0].size  # the gather and the mask both work
-    rs = build_nufft_rotation_and_shift(sky_shape, out_shape, capacity=inside + 20)
+    assert 0 < inside < centers[0].size  # partly outside the sky
+    rs = build_nufft_rotation_and_shift(sky_shape, out_shape)
     domain = {"sky": jft.ShapeWithDtype(sky_shape, float)}
     model = jft.Model(lambda p: rs(jnp.exp(0.3 * p["sky"]), centers), domain=domain)
     truth = jft.random_like(jax.random.PRNGKey(1), model.domain)
@@ -148,7 +148,7 @@ def test_on_draws_todays_samples():
 
 
 def test_on_compiles_the_draw_once(caplog):
-    # the NUFFT's capacity cond runs inside the one jitted draw: a second draw
+    # the NUFFT likelihood runs inside the one jitted draw: a second draw
     # (new key, new position, as in each KL iteration) compiles nothing
     likelihood = _likelihood()
     parser = MinimizationParser(_config(jit=True), n_dof=10, verbose=False)
