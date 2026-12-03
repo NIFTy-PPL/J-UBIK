@@ -7,7 +7,6 @@ from ..observation import Observation, tmin_tmax
 from nifty.re import logger
 
 
-
 def restrict_by_time(
     observation: Observation, tmin: float, tmax: float, with_index=False
 ) -> Observation | tuple[Observation, slice]:
@@ -25,7 +24,11 @@ def restrict_by_time(
     with_index : bool
         If True, additionally return the slice of rows that was selected.
     """
-    assert all(np.diff(observation.time) >= 0), "Time in observation needs to increase"
+    if not np.all(np.diff(observation.time) >= 0):
+        raise ValueError(
+            "restrict_by_time requires observation times sorted in nondecreasing "
+            "order; equal timestamps are allowed."
+        )
 
     start, stop = np.searchsorted(observation.time, [tmin, tmax])
     ind = slice(start, stop)
@@ -129,7 +132,9 @@ def time_average(observation: Observation, list_of_timebins):
             )
             denom = np.bincount(masterindex, weights=wgt[pol, :, freq])
             # a group with no unflagged row is a flagged row: weight 0, visibility 0
-            new_vis[pol, :, freq] = np.divide(enum, denom, out=np.zeros_like(enum), where=denom > 0.0)
+            new_vis[pol, :, freq] = np.divide(
+                enum, denom, out=np.zeros_like(enum), where=denom > 0.0
+            )
             new_wgt[pol, :, freq] = denom
 
     new_uvw = np.empty((len(atset), 3), dtype=observation._antpos.uvw.dtype)

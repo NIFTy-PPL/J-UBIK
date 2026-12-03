@@ -16,7 +16,7 @@
 
 import numpy as np
 
-from ..util import compare_attributes, my_assert, my_assert_isinstance, my_asserteq
+from ..util import compare_attributes
 
 
 class AntennaPositions:
@@ -38,16 +38,31 @@ class AntennaPositions:
 
     def __init__(self, uvw, ant1=None, ant2=None, time=None):
         if ant1 is None:
-            my_asserteq(ant2, time, None)
-            my_asserteq(uvw.ndim, 2)
-            my_asserteq(uvw.shape[1], 3)
+            if ant2 is not None or time is not None:
+                raise ValueError(
+                    "Antenna 2 indices and times must be absent when antenna 1 indices are absent."
+                )
+            if uvw.ndim != 2:
+                raise ValueError("UVW coordinates must be two-dimensional.")
+            if uvw.shape[1] != 3:
+                raise ValueError("UVW coordinates must have three columns.")
         else:
-            my_asserteq(ant1.shape, ant2.shape, time.shape)
-            my_asserteq(uvw.shape, (ant1.size, 3))
-            my_assert(np.issubdtype(ant1.dtype, np.integer))
-            my_assert(np.issubdtype(ant2.dtype, np.integer))
-            my_assert(np.issubdtype(time.dtype, np.floating))
-        my_assert(np.issubdtype(uvw.dtype, np.floating))
+            if not ant1.shape == ant2.shape == time.shape:
+                raise ValueError(
+                    "Antenna indices and times must have matching shapes to have consistent row entries."
+                )
+            if uvw.shape != (ant1.size, 3):
+                raise ValueError(
+                    "UVW coordinates must have shape (number of data rows, 3)."
+                )
+            if not np.issubdtype(ant1.dtype, np.integer):
+                raise TypeError("Antenna 1 indices must have an integer dtype.")
+            if not np.issubdtype(ant2.dtype, np.integer):
+                raise TypeError("Antenna 2 indices must have an integer dtype.")
+            if not np.issubdtype(time.dtype, np.floating):
+                raise TypeError("Times must have a floating point dtype.")
+        if not np.issubdtype(uvw.dtype, np.floating):
+            raise TypeError("UVW coordinates must have a floating point dtype.")
         self._uvw, self._time = uvw, time
         self._ant1, self._ant2 = ant1, ant2
         self._t0 = None
@@ -61,12 +76,18 @@ class AntennaPositions:
 
     def unique_antennas(self):
         if self.only_imaging:
-            raise RuntimeError
+            raise RuntimeError(
+                "Cannot determine unique antennas: antenna indices are unavailable "
+                "for imaging-only antenna positions."
+            )
         return set(np.unique(self._ant1)) | set(np.unique(self._ant2))
 
     def unique_times(self):
         if self.only_imaging:
-            raise RuntimeError
+            raise RuntimeError(
+                "Cannot determine unique times: measurement times are unavailable "
+                "for imaging-only antenna positions."
+            )
         return set(np.unique(self._time))
 
     @staticmethod
@@ -75,7 +96,10 @@ class AntennaPositions:
 
     def move_time(self, t0):
         if self.only_imaging:
-            raise RuntimeError
+            raise RuntimeError(
+                "Cannot shift measurement times: times are unavailable "
+                "for imaging-only antenna positions."
+            )
         return AntennaPositions(self._uvw, self._ant1, self._ant2, self._time + t0)
 
     def __eq__(self, other):
@@ -133,8 +157,16 @@ class AntennaPositions:
         ut = np.sort(np.array(list(self.unique_times())))
 
         npol, nrow, nfreq = data.shape
-        my_asserteq(nrow, len(self))
-        my_assert_isinstance(antenna1, antenna2, int)
+        if nrow != len(self):
+            raise ValueError("Data row count must match the antenna positions.")
+        if not isinstance(antenna1, int):
+            raise TypeError(
+                f"Antenna 1 index must be int; got {type(antenna1).__name__}."
+            )
+        if not isinstance(antenna2, int):
+            raise TypeError(
+                f"Antenna 2 index must be int; got {type(antenna2).__name__}."
+            )
 
         # Select by antenna labels
         ind = np.logical_and(self.ant1 == antenna1, self.ant2 == antenna2)

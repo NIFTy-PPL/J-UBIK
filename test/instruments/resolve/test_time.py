@@ -110,9 +110,7 @@ def test_time_average_weighted_mean_matches_hand_computed_value():
     #   bin 1 (rows 2, 3): (10*2 + 0*2) / (2 + 2) = 5.0 (real and imaginary)
     vis[0, :, 0] = [1 + 1j, 3 + 3j, 10 + 0j, 0 + 10j]
     weight[0, :, 0] = [1.0, 3.0, 2.0, 2.0]
-    obs = manual_obs(
-        [0.0, 1.0, 10.0, 11.0], [0, 0, 0, 0], [1, 1, 1, 1], vis, weight
-    )
+    obs = manual_obs([0.0, 1.0, 10.0, 11.0], [0, 0, 0, 0], [1, 1, 1, 1], vis, weight)
 
     new = time_average(obs, [[0.0, 5.0], [10.0, 15.0]])
 
@@ -133,9 +131,7 @@ def test_time_average_weight_is_the_sum_of_the_input_weights_per_group():
 
     new = time_average(obs, RICH_BINS)
 
-    expected = np.stack(
-        [np.sum(obs.weight[:, ind, :], axis=1) for ind in rows], axis=1
-    )
+    expected = np.stack([np.sum(obs.weight[:, ind, :], axis=1) for ind in rows], axis=1)
     assert new.weight.shape == (obs.npol, len(keys), obs.nfreq)
     assert_allclose(new.weight, expected, rtol=1e-14)
 
@@ -211,9 +207,7 @@ def test_time_average_new_times_are_bin_means_and_sorted():
 def test_time_average_timestamp_of_a_group_is_the_bin_mean_not_the_group_mean():
     """Locks in the current convention: all groups of a bin share one time."""
     np.random.seed(307)
-    obs = build_obs(
-        [0.0, 1.0, 2.0, 8.0, 9.0], [0, 0, 0, 2, 2], [1, 1, 1, 3, 3]
-    )
+    obs = build_obs([0.0, 1.0, 2.0, 8.0, 9.0], [0, 0, 0, 2, 2], [1, 1, 1, 3, 3])
 
     new = time_average(obs, [[0.0, 10.0]])
 
@@ -355,9 +349,7 @@ def test_time_average_flagged_rows_do_not_enter_the_weighted_mean():
     new = time_average(obs, [[0.0, 5.0]])
 
     keep = [0, 2]
-    expected = np.sum(vis[0, keep, 0] * weight[0, keep, 0]) / np.sum(
-        weight[0, keep, 0]
-    )
+    expected = np.sum(vis[0, keep, 0] * weight[0, keep, 0]) / np.sum(weight[0, keep, 0])
     assert_allclose(new.vis[0, 0, 0], expected, rtol=1e-14)
 
 
@@ -399,9 +391,7 @@ def test_time_average_accepts_antenna_indices_beyond_one_thousand():
     assert new.nrow == 1
     assert_array_equal(new.ant1, [0])
     assert_array_equal(new.ant2, [1500])
-    expected = np.sum(obs.vis * obs.weight, axis=1) / np.sum(
-        obs.weight, axis=1
-    )
+    expected = np.sum(obs.vis * obs.weight, axis=1) / np.sum(obs.weight, axis=1)
     assert_allclose(new.vis[:, 0, :], expected, rtol=1e-14)
 
 
@@ -454,9 +444,7 @@ def test_time_average_to_length_of_timebins_covers_the_last_time_point(
     new = time_average_to_length_of_timebins(obs, len_tbin)
 
     # No row may get lost: the weights are conserved by the averaging.
-    assert_allclose(
-        np.sum(new.weight), np.sum(obs.weight), rtol=1e-13
-    )
+    assert_allclose(np.sum(new.weight), np.sum(obs.weight), rtol=1e-13)
     expected_bins = int(np.ceil(n_times / len_tbin))
     assert new.nrow == expected_bins
     assert_allclose(new.time[-1], np.mean(times[(expected_bins - 1) * len_tbin :]))
@@ -563,7 +551,7 @@ def test_restrict_by_time_requires_sorted_times():
     np.random.seed(331)
     obs = build_obs([0.0, 2.0, 1.0], [0, 0, 0], [1, 1, 1])
 
-    with pytest.raises(AssertionError, match="increase"):
+    with pytest.raises(ValueError, match="sorted in nondecreasing order"):
         restrict_by_time(obs, 0.0, 3.0)
 
 

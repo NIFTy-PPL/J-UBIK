@@ -14,7 +14,7 @@
 # Copyright(C) 2020-2021 Max-Planck-Society
 # Author: Philipp Arras
 
-from ..util import compare_attributes, my_asserteq
+from ..util import compare_attributes
 
 from astropy.coordinates import SkyCoord
 from astropy import units as u
@@ -31,7 +31,8 @@ class Direction:
         equinox : int
             reference year of the equinox
         """
-        my_asserteq(len(phase_center), 2)
+        if len(phase_center) != 2:
+            raise ValueError("Phase center must contain two coordinates.")
         self._pc = phase_center
         self._e = float(equinox)
         self._n = name
@@ -74,8 +75,11 @@ class Direction:
 
 class Directions:
     def __init__(self, phase_centers, equinox):
-        assert phase_centers.ndim == 2
-        assert phase_centers.shape[1] == 2
+        if phase_centers.ndim != 2 or phase_centers.shape[1] != 2:
+            raise ValueError(
+                "Phase centers must have shape (number of directions, 2), "
+                f"with two coordinates per direction; got shape {phase_centers.shape}."
+            )
         self._pc = phase_centers
         self._e = float(equinox)
 

@@ -16,22 +16,29 @@
 
 import numpy as np
 
-from ..util import compare_attributes, my_assert, my_assert_isinstance, my_asserteq
+from ..util import compare_attributes
 
 
 class AuxiliaryTable:
-    """ Auxiliary table from CASA measurement sets."""
+    """Auxiliary table from CASA measurement sets."""
+
     def __init__(self, inp_dict):
-        my_assert_isinstance(inp_dict, dict)
+        if not isinstance(inp_dict, dict):
+            raise TypeError(
+                f"Auxiliary table input must be dict; got {type(inp_dict).__name__}."
+            )
         nrow = None
         for kk, lst in inp_dict.items():
-            my_assert_isinstance(kk, str)
+            if not isinstance(kk, str):
+                raise TypeError(f"Table key must be str; got {type(kk).__name__}.")
             if not isinstance(lst, (list, np.ndarray)):
-                raise RuntimeError(f"{kk} neither list nor np.ndarray")
+                raise TypeError(f"{kk} neither list nor np.ndarray")
             if nrow is None:
                 nrow = len(lst)
-            my_asserteq(nrow, len(lst))
-            my_asserteq(type(elem) for elem in lst)
+            if nrow != len(lst):
+                raise ValueError(
+                    "Auxiliary table columns must have matching row counts."
+                )
         self._dct = inp_dict
         self._eq_attributes = ("_dct",)
 

@@ -15,36 +15,11 @@
 # Author: Philipp Arras
 
 import numpy as np
-import jax
-import jax.numpy as jnp
 
 from astropy import units as u
 from astropy.coordinates import SkyCoord
 
 from .conventions import RESPONSE_SPATIAL_UNIT
-
-
-def cast_to_dtype(tree, dtype=jnp.float32):
-    return jax.tree.map(lambda x: x.astype(dtype), tree)
-
-
-def my_assert(*conds):
-    if not all(conds):
-        raise RuntimeError
-
-
-def my_asserteq(*args):
-    for aa in args[1:]:
-        if args[0] != aa:
-            raise RuntimeError(f"{args[0]} != {aa}")
-
-
-def my_assert_isinstance(*args):
-    args = list(args)
-    cls = args.pop()
-    for aa in args:
-        if not isinstance(aa, cls):
-            raise RuntimeError(aa, cls)
 
 
 def compare_attributes(obj0, obj1, attribute_list):
@@ -96,25 +71,6 @@ def is_single_precision(dtype):
     elif dtype in [np.float64, np.complex128]:
         return False
     raise TypeError(f"DType {dtype} is not a floating point dtype.")
-
-
-def dtype_float2complex(dt):
-    if dt == np.float64:
-        return np.complex128
-    if dt == np.float32:
-        return np.complex64
-    raise ValueError
-
-
-def dtype_complex2float(dt, force=False):
-    if dt == np.complex128:
-        return np.float64
-    if dt == np.complex64:
-        return np.float32
-    if force:
-        if dt in [np.float32, np.float64]:
-            return dt
-    raise ValueError
 
 
 def calculate_phase_offset_to_image_center(
