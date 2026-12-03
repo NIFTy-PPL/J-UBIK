@@ -17,7 +17,6 @@ from .parse.data.data_loading import DataFile
 from .parse.phase_shift import OFFSET_KEY, SHIFT_SHAPE, PhaseShiftConfig, ShiftGroup
 
 
-
 # --------------------------------------------------------------------------------------
 # Phase Shift API
 # --------------------------------------------------------------------------------------

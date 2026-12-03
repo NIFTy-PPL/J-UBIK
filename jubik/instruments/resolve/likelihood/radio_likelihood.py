@@ -60,7 +60,6 @@ from .mosaic_likelihood import (
 )
 
 
-
 @dataclass
 class RadioLikelihoodProducts:
     """Container for managing and combining multiple likelihood builders.

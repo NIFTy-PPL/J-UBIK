@@ -171,7 +171,9 @@ def ms2observations(
             raise ValueError("Polarization labels must be unique.")
     else:
         if polarizations not in ["stokesi", "stokesiavg", "all"]:
-            raise ValueError("Polarization selection must be stokesi, stokesiavg, or all.")
+            raise ValueError(
+                "Polarization selection must be stokesi, stokesiavg, or all."
+            )
     if not isinstance(channels, (slice, list)):
         raise TypeError(
             f"Channel selection must be a slice or list; got {type(channels).__name__}."
@@ -181,7 +183,9 @@ def ms2observations(
             f"Spectral window index must be int; got {type(spectral_window).__name__}."
         )
     if spectral_window < 0:
-        raise ValueError(f"Spectral window index {spectral_window} must be nonnegative.")
+        raise ValueError(
+            f"Spectral window index {spectral_window} must be nonnegative."
+        )
     n_spectral_windows = ms_n_spectral_windows(ms)
     if spectral_window >= n_spectral_windows:
         raise ValueError(

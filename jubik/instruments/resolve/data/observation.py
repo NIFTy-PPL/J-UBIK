@@ -179,7 +179,9 @@ class BaseObservation:
 
         def select(data):
             if data.shape != shape:
-                raise ValueError("Data shape must match the observation visibility shape.")
+                raise ValueError(
+                    "Data shape must match the observation visibility shape."
+                )
             return data.reshape(-1)[indices]
 
         return select
@@ -308,14 +310,14 @@ class Observation(BaseObservation):
                 "the polarization labels, antenna positions, and frequencies; "
                 f"got shape {vis.shape}."
             )
-        if not (np.all(weight >= 0.0)):
-            raise ValueError('Visibility weights must be nonnegative.')
-        if not (np.all(np.isfinite(vis[weight > 0.0]))):
-            raise ValueError('Unflagged visibilities must be finite.')
-        if not (np.all(np.isfinite(weight))):
-            raise ValueError('Visibility weights must be finite.')
-        if not (np.all(np.diff(freq))):
-            raise ValueError('Adjacent frequencies must differ.')
+        if not np.all(weight >= 0.0):
+            raise ValueError("Visibility weights must be nonnegative.")
+        if not np.all(np.isfinite(vis[weight > 0.0])):
+            raise ValueError("Unflagged visibilities must be finite.")
+        if not np.all(np.isfinite(weight)):
+            raise ValueError("Visibility weights must be finite.")
+        if not np.all(np.diff(freq)):
+            raise ValueError("Adjacent frequencies must differ.")
 
         if is_single_precision(vis.dtype) != is_single_precision(weight.dtype):
             raise TypeError("Visibilities and weights must use matching precision.")
@@ -340,9 +342,7 @@ class Observation(BaseObservation):
                         f"Auxiliary table value must be AuxiliaryTable; got {type(vv).__name__}."
                     )
                 if not isinstance(kk, str):
-                    raise TypeError(
-                        f"Table key must be str; got {type(kk).__name__}."
-                    )
+                    raise TypeError(f"Table key must be str; got {type(kk).__name__}.")
         self._auxiliary_tables = auxiliary_tables
 
         self._eq_attributes = (
@@ -551,7 +551,9 @@ class Observation(BaseObservation):
         wavelengths = frequencies.to(OBSERVATION_UVW_UNIT, equivalencies=u.spectral())
         out = np.einsum("ij,k->jik", self.uvw, 1 / wavelengths.value)
         if out.shape != (3, self.nrow, self.nfreq):
-            raise RuntimeError("Effective UVW coordinates must have shape (3, rows, frequencies).")
+            raise RuntimeError(
+                "Effective UVW coordinates must have shape (3, rows, frequencies)."
+            )
         return out
 
     def effective_uvwlen(self):

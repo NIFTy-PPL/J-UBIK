@@ -47,7 +47,7 @@ class AntennaPositions:
             if uvw.shape[1] != 3:
                 raise ValueError("UVW coordinates must have three columns.")
         else:
-            if not (ant1.shape == ant2.shape == time.shape):
+            if not ant1.shape == ant2.shape == time.shape:
                 raise ValueError(
                     "Antenna indices and times must have matching shapes to have consistent row entries."
                 )
@@ -55,14 +55,14 @@ class AntennaPositions:
                 raise ValueError(
                     "UVW coordinates must have shape (number of data rows, 3)."
                 )
-            if not (np.issubdtype(ant1.dtype, np.integer)):
-                raise TypeError('Antenna 1 indices must have an integer dtype.')
-            if not (np.issubdtype(ant2.dtype, np.integer)):
-                raise TypeError('Antenna 2 indices must have an integer dtype.')
-            if not (np.issubdtype(time.dtype, np.floating)):
-                raise TypeError('Times must have a floating point dtype.')
-        if not (np.issubdtype(uvw.dtype, np.floating)):
-            raise TypeError('UVW coordinates must have a floating point dtype.')
+            if not np.issubdtype(ant1.dtype, np.integer):
+                raise TypeError("Antenna 1 indices must have an integer dtype.")
+            if not np.issubdtype(ant2.dtype, np.integer):
+                raise TypeError("Antenna 2 indices must have an integer dtype.")
+            if not np.issubdtype(time.dtype, np.floating):
+                raise TypeError("Times must have a floating point dtype.")
+        if not np.issubdtype(uvw.dtype, np.floating):
+            raise TypeError("UVW coordinates must have a floating point dtype.")
         self._uvw, self._time = uvw, time
         self._ant1, self._ant2 = ant1, ant2
         self._t0 = None
