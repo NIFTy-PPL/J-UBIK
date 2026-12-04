@@ -184,15 +184,25 @@ def test_misfits_raise():
         n = jones_axes(one_feed).shape[1]
         with pytest.raises(ValueError, match="not supported yet"):
             DICalibration(one_feed, [jones("D", (4, n, 1, 1))], one_feed.vis)
-    with pytest.raises(ValueError, match="Jones matrix G"):
+    with pytest.raises(ValueError, match=f"G has {n_ant + 1} antennas.* 1 or {n_ant}"):
         DICalibration(obs, [jones("G", (2, n_ant + 1, 1, 1))], sky)
+    with pytest.raises(ValueError, match=f"G has 3 frequencies.* 1 or {n_freq}"):
+        DICalibration(obs, [jones("G", (2, 1, 1, 3))], sky)
+    three_axes = jft.Model(lambda x: x["g"], domain={"g": jft.ShapeWithDtype((n_ant, 1, 1))})
+    with pytest.raises(ValueError, match="0 has the shape .* four axes"):
+        DICalibration(obs, [three_axes], sky)
+    three_pols = jft.Model(lambda x: x["g"], domain={"g": jft.ShapeWithDtype((3, n_ant, 1, 1))})
+    with pytest.raises(ValueError, match=r"0 has n_pol 3, .* allow \[1, 2, 4\]"):
+        DICalibration(obs, [three_pols], sky)
     with pytest.raises(ValueError, match="sky coherency"):
         DICalibration(obs, [jones("G", (2, n_ant, 1, 1))], sky[:1])
     with pytest.raises(ValueError, match="two shapes"):
         clash = [jones("g", (2, n_ant, 1, 1)), jones("g", (2, 1, 1, n_freq))]
         DICalibration(obs, clash, sky)
-    with pytest.raises(ValueError, match="n_pol"):
+    with pytest.raises(ValueError, match="n_pol 1 .* got 3"):
         jones("G", (3, n_ant, 1, 1))
+    with pytest.raises(ValueError, match="n_frequency"):
+        jones("G", (n_ant, 1, 1))
     with pytest.raises(ValueError, match="no feeds"):
         jones_axes(random_obs(("I", "Q", "U", "V")))
     imaging_only = generate_random_obs(

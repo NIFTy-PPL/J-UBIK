@@ -29,6 +29,9 @@ from numpy.typing import ArrayLike
 from ..data.observation import Observation
 from .jones import coherency_products, jones_axes
 
+# the axes of a Jones matrix after n_pol
+AXES = ("antennas", "times", "frequencies")
+
 # A 2x2 matrix as its non-zero elements, `{(a, b): J_ab}`, see `_elements`
 Elements = dict[tuple[int, int], Array]
 
@@ -115,6 +118,11 @@ class DICalibration(jft.Model):
             raise ValueError("needs Jones matrices, and named latents for all models")
         for position, jones in enumerate(jones_matrices):
             name = getattr(jones, "name", None) or position
+            if len(jones.target.shape) != 4:
+                raise ValueError(
+                    f"Jones matrix {name} has the shape {jones.target.shape}, "
+                    "it needs four axes (n_pol, n_antenna, n_time, n_frequency)"
+                )
             n_pol, *shape = jones.target.shape
             # shortcut: one feed in the bookkeeping, needs the feed basis (R, L) for one hand
             if n_pol == 4 and n_feed == 1:
@@ -123,13 +131,18 @@ class DICalibration(jft.Model):
                     f"feed {axes.feeds}: full Jones matrices on single-hand or "
                     "Stokes I data are not supported yet, use a scalar one"
                 )
-            if n_pol not in (1, n_feed, n_feed**2) or any(
-                s not in (1, f) for s, f in zip(shape, axes.shape[1:], strict=True)
-            ):
+            allowed = sorted({1, n_feed, n_feed**2})
+            if n_pol not in allowed:
                 raise ValueError(
-                    f"Jones matrix {name} {jones.target.shape}, feeds {axes.feeds}, "
-                    f"(n_antenna, n_time, n_frequency) {axes.shape[1:]}"
+                    f"Jones matrix {name} has n_pol {n_pol}, the data with the "
+                    f"feeds {axes.feeds} allow {allowed}"
                 )
+            for axis, s, f in zip(AXES, shape, axes.shape[1:], strict=True):
+                if s not in (1, f):
+                    raise ValueError(
+                        f"Jones matrix {name} has {s} {axis}, the data have {f}: "
+                        f"the axis needs the length 1 or {f}"
+                    )
         # the data's products, or all of the feed basis, see `coherency_products`
         shape = tuple(sky_coherency.target.shape)
         for full_coherency in (False, True):

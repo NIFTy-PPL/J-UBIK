@@ -154,7 +154,12 @@ class JonesMatrix(jft.Model):
         super().__init__(call, **kwargs)
         self.name = name
         shape = self.target.shape
-        if len(shape) != 4 or shape[0] not in (1, 2, 4):
+        if len(shape) != 4:
             raise ValueError(
                 f"a Jones matrix is (n_pol, n_antenna, n_time, n_frequency), got {shape}"
+            )
+        if shape[0] not in (1, 2, 4):
+            raise ValueError(
+                f"a Jones matrix has n_pol 1 (scalar), 2 (diagonal) or 4 (full), "
+                f"got {shape[0]}"
             )
