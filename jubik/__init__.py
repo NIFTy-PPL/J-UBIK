@@ -4,6 +4,21 @@
 
 # %
 
+import sys
+import warnings
+
+# TODO: after 2027-03-01 raise requires-python to ">=3.12" in pyproject.toml,
+# drop the python_version markers on jax-finufft (!364) and delete this.
+if sys.version_info < (3, 12):
+    warnings.warn(
+        "J-UBIK will require Python >= 3.12 from 2027-03-01; this is Python "
+        f"{sys.version_info.major}.{sys.version_info.minor}. Please upgrade. "
+        "Older Pythons are also limited to jax < 0.11 and jax-finufft < 1.4.",
+        # FutureWarning, not DeprecationWarning: scripts do not show the latter
+        FutureWarning,
+        stacklevel=2,
+    )
+
 from .version import __version__
 from . import enforce_float64
 from .utils import (
