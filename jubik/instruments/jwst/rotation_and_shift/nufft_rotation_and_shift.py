@@ -19,6 +19,7 @@ def build_nufft_rotation_and_shift(
     sky_shape: tuple[int, int],
     out_shape: tuple[int, int],
     mode: str = "constant",
+    upsampfac: float | None = None,
 ) -> Callable[[ArrayLike], ArrayLike]:
     """Builds non-uniform FFT interpolation model.
 
@@ -30,6 +31,12 @@ def build_nufft_rotation_and_shift(
         The shape of the subsample array.
     mode: str
         The mode of the interpolation. ['wrap', 'constant']
+    upsampfac: float | None
+        Ratio of FINUFFT's fine grid to the sky grid, on CPU and GPU. None
+        (default): 1.25 on CPU and 2.0 on GPU, what jax-finufft < 1.4 chose.
+        With jax-finufft >= 1.4 (FINUFFT 2.6), 0 lets FINUFFT choose by the
+        number of points, so stacked exposures differ from one call per
+        exposure.
 
     Returns
     -------
@@ -48,10 +55,14 @@ def build_nufft_rotation_and_shift(
     from jax_finufft import nufft2
     from jax_finufft.options import Opts
 
-    # Fixed upsampling, the values jax-finufft < 1.4 used here (CPU auto gave
-    # 1.25 at the default eps 1e-6): FINUFFT >= 2.6 chooses by point count, so
-    # stacked exposures would differ from one call per exposure.
-    opts = Opts(upsampfac=1.25, gpu_upsampfac=2.0)
+    if upsampfac is None:
+        # Fixed upsampling, the values jax-finufft < 1.4 used here with several
+        # threads (CPU auto gave 1.25 at the default eps 1e-6): FINUFFT >= 2.6
+        # chooses by point count, so stacked exposures would differ from one
+        # call per exposure.
+        opts = Opts(upsampfac=1.25, gpu_upsampfac=2.0)
+    else:
+        opts = Opts(upsampfac=upsampfac, gpu_upsampfac=upsampfac)
 
     xy_conversion = 2 * np.pi / np.array(sky_shape)[:, None]
     out_shape = tuple(out_shape)

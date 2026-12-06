@@ -52,7 +52,22 @@ class Ducc0Settings(StaticTyped):
 
 @dataclass
 class FinufftSettings(StaticTyped):
+    """Settings of the radio response through jax-finufft.
+
+    Parameters
+    ----------
+    epsilon : float
+        Requested relative accuracy of the transform. Required.
+    upsampfac : float, optional
+        Ratio of FINUFFT's fine grid to the image grid, on CPU and GPU. None
+        (default) keeps what jax-finufft < 1.4 chose: 2.0 for epsilon <= 1e-9,
+        else 1.25, and 2.0 on the GPU. With jax-finufft >= 1.4 (FINUFFT 2.6),
+        0 lets FINUFFT choose by the number of visibilities, so a subset of
+        the data no longer gives the same rows as the full set.
+    """
+
     epsilon: float
+    upsampfac: Optional[float] = None
 
     @classmethod
     def from_yaml_dict(cls, yaml_dict: dict):
@@ -61,9 +76,13 @@ class FinufftSettings(StaticTyped):
         Parameters
         ----------
         {EPSILON_KEY}: float
+        {UPSAMPFAC_KEY}: float, optional
         """
-        epsilon = yaml_dict[EPSILON_KEY]
-        return FinufftSettings(epsilon=epsilon)
+        upsampfac = yaml_dict.get(UPSAMPFAC_KEY)
+        return FinufftSettings(
+            epsilon=yaml_dict[EPSILON_KEY],
+            upsampfac=None if upsampfac is None else float(upsampfac),
+        )
 
 
 @dataclass
