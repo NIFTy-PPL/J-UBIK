@@ -9,15 +9,13 @@ import nifty.re as jft
 import numpy as np
 from scipy.fft import next_fast_len
 
-# FFT length per axis, for a sky axis of n pixels and a centered kernel of k pixels.
-# "fast" is the deliberate default: the kernel center sits at index 0, so n + k // 2
-# avoids wrap-around, rounded up to a 5-smooth length. "exact" is the length jax
-# `fftconvolve` uses, n + k - 1; tests set it to compare with `fftconvolve(mode="same")`.
-FFT_LENGTH = "fast"
-_FFT_LENGTH_RULES = {
-    "fast": lambda n, k: next_fast_len(max(n + k // 2, k), real=True),
-    "exact": lambda n, k: n + k - 1,
-}
+def _fft_length(n: int, k: int) -> int:
+    """FFT length for a sky axis of `n` pixels and a centered kernel of `k` pixels.
+
+    The kernel center sits at index 0, so `n + k // 2` avoids wrap-around; it is
+    rounded up to a 5-smooth length.
+    """
+    return next_fast_len(max(n + k // 2, k), real=True)
 
 
 def _center_even_axes(kernel: np.ndarray) -> np.ndarray:
@@ -76,8 +74,7 @@ class PsfStatic(jft.Model):
             shape, k = sky_shape_with_dtype.shape, kernel.shape[-2:]
             if np.broadcast_shapes(kernel.shape[:-2], shape[:-2]) != shape[:-2]:
                 raise ValueError(f"psf kernel {kernel.shape} does not fit sky {shape}")
-            rule = _FFT_LENGTH_RULES[FFT_LENGTH]
-            self._fft_shape = tuple(rule(n, m) for n, m in zip(shape[-2:], k))
+            self._fft_shape = tuple(_fft_length(n, m) for n, m in zip(shape[-2:], k))
             # shortcut: the spectrum is baked into every jitted function (~4 MB per exposure
             # at L=720, complex128); cast to the field's complex dtype if memory bites.
             self._spectrum = _create_spectrum(kernel, self._fft_shape)

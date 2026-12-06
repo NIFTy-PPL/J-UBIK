@@ -15,7 +15,6 @@ from jubik.instruments.jwst.alignment.star_model import (
     bilinear_point_source_evaluation,
 )
 from jubik.instruments.jwst.integration.integration import integration_factory
-from jubik.instruments.jwst.psf import psf_operator
 from jubik.instruments.jwst.psf.psf_operator import PsfStatic, _center_even_axes
 from jubik.wcs.wcs_astropy import WcsAstropy
 from jubik.wcs.wcs_subsample_centers import subsample_pixel_centers
@@ -117,9 +116,7 @@ def test_recentering_ringing_on_truncated_airy_kernel():
         ((2, 12, 9), (2, 6, 7)),  # stacked exposures, mixed parity
     ],
 )
-@pytest.mark.parametrize("rule", ["exact", "fast"])
-def test_psf_matches_fftconvolve_same(n, k, rule, monkeypatch):
-    monkeypatch.setattr(psf_operator, "FFT_LENGTH", rule)
+def test_psf_matches_fftconvolve_same(n, k):
     rng = np.random.default_rng(0)
     field, kernel = rng.normal(size=n), rng.normal(size=k)
     centered = _center_even_axes(kernel)
@@ -127,7 +124,7 @@ def test_psf_matches_fftconvolve_same(n, k, rule, monkeypatch):
     old = vmap(partial(fftconvolve, mode="same"), in_axes=(0, 0))
     expected = old(field.reshape(-1, *n[-2:]), centered.reshape(-1, *centered.shape[-2:]))
     psf = PsfStatic(jft.ShapeWithDtype(n, float), kernel)
-    np.testing.assert_allclose(psf((field, {})), np.reshape(expected, n), atol=1e-5)
+    np.testing.assert_allclose(psf((field, {})), np.reshape(expected, n), atol=1e-12)
 
 
 def test_psf_rejects_kernel_stack_on_single_field():
