@@ -147,7 +147,7 @@ def interferometry_response(
             - verbosity         (only ducc0)
             - backend           (only ducc0)
             - gpu_maxbatchsize  (only cufinufft)
-            - upsampfac         (only cufinufft)
+            - upsampfac         (finufft and cufinufft)
             - dtype             (only cufinufft)
 
     beam: Array | None
@@ -235,6 +235,7 @@ def interferometry_response(
                         epsilon=backend_settings.epsilon,
                         center_x=center_x,
                         center_y=center_y,
+                        upsampfac=backend_settings.upsampfac,
                     )
                 elif isinstance(backend_settings, CufinufftSettings):
                     rrr = interferometry_response_cufinufft(
@@ -512,9 +513,24 @@ def interferometry_response_cufinufft(
 
 
 def interferometry_response_finufft(
-    observation, pixsize_x, pixsize_y, epsilon, center_x=None, center_y=None
+    observation,
+    pixsize_x,
+    pixsize_y,
+    epsilon,
+    center_x=None,
+    center_y=None,
+    upsampfac=None,
 ):
     from jax_finufft import nufft2
+    from jax_finufft.options import Opts
+
+    if upsampfac is None:
+        # What jax-finufft < 1.4 chose with several threads; FINUFFT 2.6's
+        # automatic choice depends on the number of points and moves results
+        # within eps.
+        opts = Opts(upsampfac=2.0 if epsilon <= 1e-9 else 1.25, gpu_upsampfac=2.0)
+    else:
+        opts = Opts(upsampfac=upsampfac, gpu_upsampfac=upsampfac)
 
     freq = observation.freq
     vol = pixsize_x * pixsize_y
@@ -523,7 +539,7 @@ def interferometry_response_finufft(
     )
 
     def apply_finufft(inp, u, v, eps):
-        res = vol * nufft2(inp.astype(np.complex128), u, v, eps=eps)
+        res = vol * nufft2(inp.astype(np.complex128), u, v, eps=eps, opts=opts)
         if phase_shift is not None:
             res = res * phase_shift
         return res.reshape(-1, len(freq))

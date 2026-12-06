@@ -18,10 +18,15 @@ class LinearConfig:
 @dataclass
 class NufftConfig:
     mode: str = "constant"
+    upsampfac: float | None = None  # None: 1.25 on CPU, 2.0 on GPU
 
     @classmethod
     def from_yaml_dict(cls, settings: dict):
-        return cls(mode=settings.get("mode", "constant"))
+        upsampfac = settings.get("upsampfac")
+        return cls(
+            mode=settings.get("mode", "constant"),
+            upsampfac=None if upsampfac is None else float(upsampfac),
+        )
 
 
 # Factory function implementing the Strategy Pattern

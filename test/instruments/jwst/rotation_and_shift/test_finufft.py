@@ -239,3 +239,33 @@ def test_bad_coordinate_shape_raises_value_error(shape):
             Coordinates(np.zeros(shape)),
             LinearConfig(),
         )
+
+
+@pytest.mark.parametrize(
+    "upsampfac, factors", [(None, {"1.25", "2.0"}), (0, {"0.0"}), (3, {"3.0"})]
+)
+def test_upsampfac_from_the_config_reaches_finufft(upsampfac, factors):
+    import re
+
+    import jax
+
+    from jubik.instruments.jwst.parse.rotation_and_shift.rotation_and_shift import (
+        rotation_and_shift_algorithm_config_factory,
+    )
+    from jubik.instruments.jwst.rotation_and_shift.coordinates_correction import (
+        Coordinates,
+    )
+    from jubik.instruments.jwst.rotation_and_shift.rotation_and_shift import (
+        build_rotation_and_shift,
+    )
+
+    settings = {} if upsampfac is None else {"upsampfac": upsampfac}
+    config = rotation_and_shift_algorithm_config_factory({"nufft": settings})
+    assert config.upsampfac == (None if upsampfac is None else float(upsampfac))
+
+    sky_shape, out_shape = (24, 20), (13, 17)
+    centers = _stacked_centers(out_shape)
+    sky = jax.ShapeDtypeStruct(sky_shape, np.float64)
+    rs = build_rotation_and_shift({"sky": sky}, Coordinates(centers), config)
+    jaxpr = str(jax.make_jaxpr(rs)({"sky": np.zeros(sky_shape)}))
+    assert set(re.findall(r"upsampfac=([\d.]+)", jaxpr)) == factors

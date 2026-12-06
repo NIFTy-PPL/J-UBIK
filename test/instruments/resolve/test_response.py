@@ -1,3 +1,5 @@
+import re
+
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -189,6 +191,45 @@ def test_finufft_missing_phase_center_skips_shift(center_kwargs):
     image = jnp.asarray(rng.normal(size=(32, 40)))
 
     assert_allclose(default_response(image), zero_response(image), rtol=0, atol=0)
+
+
+@pmp("epsilon, upsampfac", ((1e-7, None), (1e-9, None), (1e-7, 2.0)))
+def test_finufft_rows_do_not_depend_on_number_of_points(epsilon, upsampfac):
+    # FINUFFT >= 2.6 picks its upsampling from the number of points unless pinned
+    rng = np.random.default_rng(7)
+    obs = generate_random_obs(
+        np.array([1e9, 1.3e9]),
+        2000,
+        [-1e2, 1e2],
+        [0.0, 0.0],
+        ju.polarization.PolarizationType(("I",)),
+        rng=rng,
+    )
+    kwargs = dict(pixsize_x=1e-4, pixsize_y=2e-4, epsilon=epsilon, upsampfac=upsampfac)
+    image = jnp.asarray(rng.normal(size=(64, 64)))
+    full = interferometry_response_finufft(obs, **kwargs)(image)
+    few = interferometry_response_finufft(obs[:20], **kwargs)(image)
+
+    assert_allclose(few, full[:20], rtol=0, atol=1e-12 * np.abs(full).max())
+
+
+# 3 is neither default, so it shows the CPU and GPU factors both follow the key;
+# the responses are only traced, never run
+@pmp("upsampfac, factors", ((None, {"1.25", "2.0"}), (0, {"0.0"}), (3, {"3.0"})))
+def test_finufft_upsampfac_from_the_config_reaches_finufft(upsampfac, factors):
+    from jubik.instruments.resolve.parse.response import yaml_to_response_settings
+
+    config = {"backend": "finufft", "epsilon": 1e-7}
+    if upsampfac is not None:
+        config["upsampfac"] = upsampfac
+    settings = yaml_to_response_settings(config)
+    expected = None if upsampfac is None else float(upsampfac)
+    assert settings == rve.parse.FinufftSettings(epsilon=1e-7, upsampfac=expected)
+
+    grid, obs, _, _ = setup_grid_obs_response(("I",), ("LL", "RR"), np.array([1e9]))
+    response = rve.interferometry_response(obs, grid, backend_settings=settings)
+    jaxpr = str(jax.make_jaxpr(response)(jnp.zeros(grid.shape)))
+    assert set(re.findall(r"upsampfac=([\d.]+)", jaxpr)) == factors
 
 
 @pmp("pol_sky", (("I",), ("I", "Q", "U", "V")))
