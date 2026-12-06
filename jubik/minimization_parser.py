@@ -36,6 +36,8 @@ KL = 'kl'
 KL_NAME = 'kl'
 KL_CG = 'kl_cg'
 NCG_XTOL_DEFAULT = 1.e-5
+LINEAR_MINIMIZER_JIT = 'linear_minimizer_jit'
+NONLINEAR_MINIMIZER_JIT = "nonlinear_minimizer_jit"
 
 def get_config_value(
     key: str,
@@ -343,7 +345,8 @@ def linear_sample_kwargs_factory(
     mini_cfg: dict,
     delta: Optional[dict] = None,
     ndof: Optional[int] = None,
-    verbose: bool = True
+    verbose: bool = True,
+    jit: bool = False,
 ) -> Callable[[int], dict]:
     """
     Creates a callable that returns linear sample kwargs for `nifty.re` based
@@ -360,6 +363,12 @@ def linear_sample_kwargs_factory(
         Number of degrees of freedom used in the delta logic.
     verbose : bool, optional
         If True, the delta logic will be verbose.
+    jit : bool, optional
+        For `optimize_kl(linear_minimizer_jit=True)`: the CG is NIFTy's
+        jittable `static_cg`, and `cg_kwargs` carry no `name`. With a name,
+        `static_cg` logs every iteration through a host callback, a sync per
+        iteration that the jitted draw is there to avoid; so the CG logs no
+        iterations.
 
     Returns
     -------
@@ -400,18 +409,20 @@ def linear_sample_kwargs_factory(
         absdelta = _delta_logic(LIN, delta, absdelta, iteration,
                                 delta_range_index, ndof, verbose)
 
+        cg_kwargs = dict(
+            absdelta=absdelta, tol=tol, atol=atol, miniter=minit, maxiter=maxit
+        )
+        if jit:
+            return dict(
+                cg_name=None, cg=jft.conjugate_gradient.static_cg,
+                cg_kwargs=cg_kwargs
+            )
         return dict(
             # FIXME: inside nifty cg_name is overwritten by cg_kwargs['name'].
             # When this is fixed in nifty, this redundancy should
             # be removed here.
             cg_name=None,
-            cg_kwargs=dict(
-                name=f'{LIN_NAME}_cg',
-                absdelta=absdelta,
-                tol=tol,
-                atol=atol,
-                miniter=minit,
-                maxiter=maxit)
+            cg_kwargs=dict(name=f'{LIN_NAME}_cg', **cg_kwargs)
         )
 
     # Checks whether `linear_sample_kwargs` are well-defined before inference
@@ -429,7 +440,8 @@ def linear_sample_kwargs_factory(
 def nonlinearly_update_kwargs_factory(
     mini_cfg: dict,
     delta: Optional[dict] = None,
-    verbose: bool = True
+    verbose: bool = True,
+    jit: bool = False,
 ) -> Callable[[int], dict]:
     """
     Creates a callable that returns nonlinear sample kwargs for `nifty.re`
@@ -444,6 +456,12 @@ def nonlinearly_update_kwargs_factory(
         Dictionary containing delta values for adjustment.
     verbose : bool, optional
         If True, the delta logic will be verbose.
+    jit : bool, optional
+        For `optimize_kl(nonlinear_minimizer_jit=True)`: the minimizer is
+        NIFTy's jittable `_static_newton_cg`, and the inner CG has no `name`.
+        With a name, the CG logs every iteration through a host callback, a
+        sync per iteration that the jitted update is there to avoid; so the
+        inner CG logs no iterations. The Newton steps still log.
 
     Returns
     -------
@@ -521,7 +539,17 @@ def nonlinearly_update_kwargs_factory(
                 f"nonlinear `xtol` at iteration {ii+1} "
                 f"needs to be set.")
 
-    return nonlinearly_update_kwargs
+    if not jit:
+        return nonlinearly_update_kwargs
+
+    def jitted_kwargs(iteration: int) -> dict:
+        kwargs = nonlinearly_update_kwargs(iteration)
+        kwargs["minimize_kwargs"]["cg_kwargs"]["name"] = None
+        # the private one: the public `static_newton_cg` returns the position
+        # only, and NIFTy's nonlinear update needs the full results
+        return dict(minimize=jft.optimize._static_newton_cg, **kwargs)
+
+    return jitted_kwargs
 
 
 def kl_kwargs_factory(
@@ -757,8 +785,17 @@ class MinimizationParser:
         Function returning the sample mode for each iteration.
     draw_linear_kwargs : Callable[[int], dict]
         Function returning linear sample kwargs for each iteration.
+    linear_minimizer_jit : bool
+        `linear_minimizer_jit` of the config (default false), for
+        `jft.optimize_kl(linear_minimizer_jit=...)`: true jits each linear
+        sample draw as a whole, with `static_cg` (`draw_linear_kwargs` match).
     nonlinearly_update_kwargs : Callable[[int], dict]
         Function returning nonlinear update kwargs for each iteration.
+    nonlinear_minimizer_jit : bool
+        `nonlinear_minimizer_jit` of the config (default false), for
+        `jft.optimize_kl(nonlinear_minimizer_jit=...)`: true jits each
+        nonlinear sample update as a whole, with `_static_newton_cg`
+        (`nonlinearly_update_kwargs` match).
     kl_kwargs : Callable[[int], dict]
         Function returning KL minimization kwargs for each iteration.
     constants : Callable[[int], tuple | None]
@@ -766,6 +803,14 @@ class MinimizationParser:
     point_estimates : Callable[[int], tuple | None]
         Function returning a tuple of point estimate domain keys for each
         iteration.
+    optimize_kl_kwargs : dict
+        All of the above for `jft.optimize_kl`, to unpack in one go:
+        `jft.optimize_kl(likelihood, position, key=key,
+        **parser.optimize_kl_kwargs, ...)`. It keeps the two halves of the
+        jitted linear sample draw (`linear_minimizer_jit` and the `static_cg`
+        in `draw_linear_kwargs`) together, and those of the jitted nonlinear
+        update (`nonlinear_minimizer_jit` and the `_static_newton_cg` in
+        `nonlinearly_update_kwargs`).
     """
 
     def __init__(self, config, n_dof=None, verbose=True):
@@ -776,12 +821,24 @@ class MinimizationParser:
                              'be set to allow recalculating minimization '
                              'values with `delta`.')
 
+        self.linear_minimizer_jit = config.get(LINEAR_MINIMIZER_JIT, False)
+        if not isinstance(self.linear_minimizer_jit, bool):
+            raise ValueError(f'`{LINEAR_MINIMIZER_JIT}` must be true or false, '
+                             f'got {self.linear_minimizer_jit!r}')
+        self.nonlinear_minimizer_jit = config.get(NONLINEAR_MINIMIZER_JIT, False)
+        if not isinstance(self.nonlinear_minimizer_jit, bool):
+            raise ValueError(
+                f"`{NONLINEAR_MINIMIZER_JIT}` must be true or "
+                f"false, got {self.nonlinear_minimizer_jit!r}"
+            )
         self.n_samples = n_samples_factory(config)
         self.sample_mode = sample_mode_factory(config)
         self.draw_linear_kwargs = linear_sample_kwargs_factory(
-            config, delta, ndof=n_dof, verbose=verbose)
+            config, delta, ndof=n_dof, verbose=verbose,
+            jit=self.linear_minimizer_jit)
         self.nonlinearly_update_kwargs = nonlinearly_update_kwargs_factory(
-            config, delta, verbose=verbose)
+            config, delta, verbose=verbose, jit=self.nonlinear_minimizer_jit
+        )
         self.kl_kwargs = kl_kwargs_factory(config, delta,
                                            ndof=n_dof, verbose=verbose)
         if config.get(CONSTANTS) is not None:
@@ -793,3 +850,17 @@ class MinimizationParser:
                 config, verbose=verbose)
         else:
             self.point_estimates = lambda iteration: None
+
+    @property
+    def optimize_kl_kwargs(self) -> dict:
+        return dict(
+            n_samples=self.n_samples,
+            sample_mode=self.sample_mode,
+            draw_linear_kwargs=self.draw_linear_kwargs,
+            linear_minimizer_jit=self.linear_minimizer_jit,
+            nonlinearly_update_kwargs=self.nonlinearly_update_kwargs,
+            nonlinear_minimizer_jit=self.nonlinear_minimizer_jit,
+            kl_kwargs=self.kl_kwargs,
+            constants=self.constants,
+            point_estimates=self.point_estimates,
+        )
