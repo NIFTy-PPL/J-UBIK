@@ -515,6 +515,11 @@ def interferometry_response_finufft(
     observation, pixsize_x, pixsize_y, epsilon, center_x=None, center_y=None
 ):
     from jax_finufft import nufft2
+    from jax_finufft.options import Opts
+
+    # The upsampling jax-finufft < 1.4 chose; FINUFFT 2.6's automatic choice
+    # differs and moves results within eps.
+    opts = Opts(upsampfac=2.0 if epsilon <= 1e-9 else 1.25, gpu_upsampfac=2.0)
 
     freq = observation.freq
     vol = pixsize_x * pixsize_y
@@ -523,7 +528,7 @@ def interferometry_response_finufft(
     )
 
     def apply_finufft(inp, u, v, eps):
-        res = vol * nufft2(inp.astype(np.complex128), u, v, eps=eps)
+        res = vol * nufft2(inp.astype(np.complex128), u, v, eps=eps, opts=opts)
         if phase_shift is not None:
             res = res * phase_shift
         return res.reshape(-1, len(freq))

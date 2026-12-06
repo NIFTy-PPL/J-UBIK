@@ -41,7 +41,9 @@ jwst = [
     "gwcs>=0.24.0",
     "jwst>=1.9.1",
     "stpsf>=2.1.0",
-    "jax-finufft",
+    # jax >= 0.11 (Python >= 3.12 only) needs jax-finufft >= 1.4 to vmap
+    "jax-finufft>=1.4; python_version >= '3.12'",
+    "jax-finufft; python_version < '3.12'",
 ]
 gaia = [
     "astroquery",
@@ -53,7 +55,9 @@ healpix = [
 ]
 resolve = [
     "jaxbind",
-    "jax-finufft",
+    # jax >= 0.11 (Python >= 3.12 only) needs jax-finufft >= 1.4 to vmap
+    "jax-finufft>=1.4; python_version >= '3.12'",
+    "jax-finufft; python_version < '3.12'",
     "python-casacore",
     "ehtim",
 ]

@@ -46,6 +46,12 @@ def build_nufft_rotation_and_shift(
         flux(x, y) = sky(x, y) * sky_dvol
     """
     from jax_finufft import nufft2
+    from jax_finufft.options import Opts
+
+    # Fixed upsampling, the values jax-finufft < 1.4 used here (CPU auto gave
+    # 1.25 at the default eps 1e-6): FINUFFT >= 2.6 chooses by point count, so
+    # stacked exposures would differ from one call per exposure.
+    opts = Opts(upsampfac=1.25, gpu_upsampfac=2.0)
 
     xy_conversion = 2 * np.pi / np.array(sky_shape)[:, None]
     out_shape = tuple(out_shape)
@@ -68,7 +74,7 @@ def build_nufft_rotation_and_shift(
         elif mode != "wrap":
             raise ValueError("mode must either be `wrap` or `constant`.")
 
-        out = nufft2(f_field, coords[0], coords[1]).real
+        out = nufft2(f_field, coords[0], coords[1], opts=opts).real
         if mode == "constant":
             out = jnp.where(mask, 0.0, out)
         return jnp.reshape(out, subsample_centers_yx.shape[1:])

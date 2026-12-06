@@ -191,6 +191,26 @@ def test_finufft_missing_phase_center_skips_shift(center_kwargs):
     assert_allclose(default_response(image), zero_response(image), rtol=0, atol=0)
 
 
+@pmp("epsilon", (1e-7, 1e-9))
+def test_finufft_rows_do_not_depend_on_number_of_points(epsilon):
+    # FINUFFT >= 2.6 picks its upsampling from the number of points unless pinned
+    rng = np.random.default_rng(7)
+    obs = generate_random_obs(
+        np.array([1e9, 1.3e9]),
+        2000,
+        [-1e2, 1e2],
+        [0.0, 0.0],
+        ju.polarization.PolarizationType(("I",)),
+        rng=rng,
+    )
+    kwargs = dict(pixsize_x=1e-4, pixsize_y=2e-4, epsilon=epsilon)
+    image = jnp.asarray(rng.normal(size=(64, 64)))
+    full = interferometry_response_finufft(obs, **kwargs)(image)
+    few = interferometry_response_finufft(obs[:20], **kwargs)(image)
+
+    assert_allclose(few, full[:20], rtol=0, atol=1e-12 * np.abs(full).max())
+
+
 @pmp("pol_sky", (("I",), ("I", "Q", "U", "V")))
 @pmp("pol_channels", (("LL", "RR"), ("RR", "RL", "LR", "LL"), ("XX", "XY", "YX", "YY")))
 @pmp("freqs", (np.array([1e9]), np.array([1e9, 1.3e9, 2e9])))
