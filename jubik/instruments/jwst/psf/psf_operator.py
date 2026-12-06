@@ -4,24 +4,18 @@
 # Copyright(C) 2025 Max-Planck-Society
 
 # %
-from functools import partial
-from typing import Callable
-
+import jax.numpy as jnp
 import nifty.re as jft
 import numpy as np
-from numpy.typing import ArrayLike
-from jax import vmap
-from jax.scipy.signal import fftconvolve
-from jax.tree_util import Partial
+from scipy.fft import next_fast_len
 
+def _fft_length(n: int, k: int) -> int:
+    """FFT length for a sky axis of `n` pixels and a centered kernel of `k` pixels.
 
-def _build_vmap_apply(psf_kernel_shape: tuple[int]) -> Callable[[ArrayLike], ArrayLike]:
-    if len(psf_kernel_shape) == 2:
-        return partial(fftconvolve, mode="same")
-    elif len(psf_kernel_shape) == 3:
-        return vmap(Partial(fftconvolve, mode="same"), in_axes=(0, 0))
-    else:
-        raise ValueError("Unknown psf_kernel shape")
+    The kernel center sits at index 0, so `n + k // 2` avoids wrap-around; it is
+    rounded up to a 5-smooth length.
+    """
+    return next_fast_len(max(n + k // 2, k), real=True)
 
 
 def _center_even_axes(kernel: np.ndarray) -> np.ndarray:
@@ -46,6 +40,16 @@ def _center_even_axes(kernel: np.ndarray) -> np.ndarray:
     return kernel
 
 
+def _create_spectrum(kernel: np.ndarray, fft_shape: tuple[int, int]) -> np.ndarray:
+    """`rfft2` of the centered `kernel`, zero-padded to `fft_shape` with its center
+    pixel `k // 2` rolled to index 0. The circular convolution with this spectrum,
+    cropped to the first `n` pixels per axis, is `fftconvolve(mode="same")`."""
+    k = kernel.shape[-2:]
+    pad = [(0, 0)] * (kernel.ndim - 2) + [(0, n - m) for n, m in zip(fft_shape, k)]
+    kernel = np.roll(np.pad(kernel, pad), (-(k[0] // 2), -(k[1] // 2)), axis=(-2, -1))
+    return np.fft.rfft2(kernel)
+
+
 class PsfStatic(jft.Model):
     """Implements the convolution by a static psf kernel"""
 
@@ -64,15 +68,23 @@ class PsfStatic(jft.Model):
             Else, the input field will by convolved by the `psf_kernel`.
         """
 
-        self.kernel = psf_kernel
+        self._spectrum = None
         if psf_kernel is not None:
-            self.kernel = _center_even_axes(np.asarray(psf_kernel))
-            self._convolve = _build_vmap_apply(psf_kernel.shape)
+            kernel = _center_even_axes(np.asarray(psf_kernel))
+            shape, k = sky_shape_with_dtype.shape, kernel.shape[-2:]
+            if np.broadcast_shapes(kernel.shape[:-2], shape[:-2]) != shape[:-2]:
+                raise ValueError(f"psf kernel {kernel.shape} does not fit sky {shape}")
+            self._fft_shape = tuple(_fft_length(n, m) for n, m in zip(shape[-2:], k))
+            # shortcut: the spectrum is baked into every jitted function (~4 MB per exposure
+            # at L=720, complex128); cast to the field's complex dtype if memory bites.
+            self._spectrum = _create_spectrum(kernel, self._fft_shape)
 
         super().__init__(domain=(sky_shape_with_dtype, {}))
 
     def __call__(self, x):
         field, _ = x
-        if self.kernel is None:
+        if self._spectrum is None:
             return field
-        return self._convolve(field, self.kernel)
+        s = self._fft_shape
+        out = jnp.fft.irfft2(jnp.fft.rfft2(field, s=s) * self._spectrum, s=s)
+        return out[..., : field.shape[-2], : field.shape[-1]]
