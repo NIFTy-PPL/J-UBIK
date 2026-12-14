@@ -24,6 +24,7 @@ from jubik.instruments.resolve.parse.calibration import (
     FeedRotationConfig,
 )
 
+from test_di_calibration import fixed
 from test_gain import ANTENNAS, TIMES, random_latents, random_obs
 
 jax.config.update("jax_enable_x64", True)
@@ -108,7 +109,7 @@ def test_circular_feeds_get_opposite_phases_and_mounts_differ_by_antenna():
     other = with_tables(random_obs(times=TIMES + 100.0))
     (gain,) = build_jones_matrices(gain_config, jones_axes([obs, other]))  # no feed rotation
     rotation = build_feed_rotation(gain_config.feed_rotation, obs)
-    calibration = DICalibration(obs, [gain, rotation], obs.vis)
+    calibration = DICalibration(obs, [gain, rotation], fixed(obs.vis, obs.polarization_labels))
     x = random_latents(calibration)
     phase = np.angle(np.asarray(gain(x))[0, :, 0, 0]) - q.T  # of R, (time, antenna)
     time = np.searchsorted(TIMES, obs.time)
@@ -131,7 +132,7 @@ def test_linear_feeds_get_a_rotation_matrix():
     unpolarized[[0, 3]] = 1.0  # XX and YY
     same_site_values = np.broadcast_to(rotation({})[:, :1], rotation.target.shape)
     same_site = JonesMatrix(lambda x: same_site_values, domain={}, init=lambda key: {})
-    turned = DICalibration(obs, [same_site], unpolarized)
+    turned = DICalibration(obs, [same_site], fixed(unpolarized, obs.polarization_labels))
     assert_allclose(turned({}), unpolarized, atol=1e-12)
 
 

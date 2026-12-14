@@ -25,6 +25,7 @@ from jubik.instruments.resolve.parse.calibration import (
 )
 
 from generate_test_obs import generate_random_obs
+from test_di_calibration import fixed
 
 jax.config.update("jax_enable_x64", True)
 
@@ -239,7 +240,7 @@ def test_config_to_likelihood():
     })  # fmt: skip
 
     jones = build_jones_matrices(config, jones_axes(obs), prefix="eb1_")
-    calibration = DICalibration(obs, jones, obs.vis)
+    calibration = DICalibration(obs, jones, fixed(obs.vis, obs.polarization_labels))
     likelihood = build_likelihood(obs, calibration)
 
     assert [j.name for j in jones] == ["gain"]
@@ -281,7 +282,8 @@ def test_observations_share_a_gain_on_joint_axes():
         # an effect of this observation alone, without `axes`: on its own axes
         scale = RNG.normal(size=(1, 3, 1, 1))
         own = jft.Model(lambda x, scale=scale: scale, domain={}, init=lambda key: {})
-        calibration = DICalibration(obs, [gain_model, bandpass_model, own], obs.vis)
+        sky = fixed(obs.vis, obs.polarization_labels)
+        calibration = DICalibration(obs, [gain_model, bandpass_model, own], sky)
         assert calibration.domain == gain_model.domain  # the same latents
         channels = np.searchsorted(axes.frequencies, obs.freq)
         antenna_effect = gain * bandpass[..., channels]
@@ -294,7 +296,9 @@ def test_observations_share_a_gain_on_joint_axes():
 
     with pytest.raises(ValueError, match="gain: the antennas of the data are not on its axes"):
         DICalibration(
-            target, build_jones_matrices(config, jones_axes(calibrator)), target.vis
+            target,
+            build_jones_matrices(config, jones_axes(calibrator)),
+            fixed(target.vis, target.polarization_labels),
         )
 
 

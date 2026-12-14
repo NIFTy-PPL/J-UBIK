@@ -14,7 +14,6 @@ from jubik.instruments.resolve.calibration import (
     build_delay,
     build_jones_matrices,
     build_leakage,
-    coherency_products,
     jones_axes,
 )
 from jubik.instruments.resolve.likelihood import build_likelihood
@@ -27,6 +26,7 @@ from jubik.instruments.resolve.parse.calibration import (
     register_model,
 )
 
+from test_di_calibration import fixed
 from test_gain import ANTENNAS, RNG, TIMES, random_latents, random_obs
 
 jax.config.update("jax_enable_x64", True)
@@ -97,7 +97,7 @@ def test_gain_bandpass_and_delay_on_the_axes_of_two_spectral_windows():
     # one delay per antenna and feed for both windows
     assert x["delay_delay_constant"].shape == (2, len(ANTENNAS))
     for obs in (low, high):
-        calibration = DICalibration(obs, jones, obs.vis)
+        calibration = DICalibration(obs, jones, fixed(obs.vis, obs.polarization_labels))
         assert set(calibration.domain) == set(x)
         channels = np.searchsorted(axes.frequencies, obs.freq)
         antenna_effect = (gain * bandpass * delay)[..., channels]
@@ -144,15 +144,13 @@ def test_all_terms_corrupt_the_full_coherency_as_the_matrix_product():
         "delay": {"reference_antenna": 0, "delay": {"constant": {"prior": ["normal", 0.0, 1e-10]}}},
     })  # fmt: skip
     axes = jones_axes(obs)
-    products = coherency_products(obs, full_coherency=True)
     sky = RNG.normal(size=(4,) + obs.vis.shape[1:]) + 1j * RNG.normal(size=(4,) + obs.vis.shape[1:])
 
     jones = build_jones_matrices(config, axes)
-    calibration = DICalibration(obs, jones, sky)
+    calibration = DICalibration(obs, jones, fixed(sky, ("RR", "LL", "RL", "LR")))
     x = random_latents(calibration)
 
     assert [j.name for j in jones] == ["gain", "bandpass", "delay", "leakage"]
-    assert products == ("RR", "LL", "RL", "LR")
     gain, bandpass, delay, leakage = (
         np.broadcast_to(j(x), (j.target.shape[0],) + axes.shape[1:]) for j in jones
     )
@@ -176,7 +174,7 @@ def test_all_terms_corrupt_the_full_coherency_as_the_matrix_product():
 
     # without all four products of the sky the leakage has nothing to mix
     with pytest.raises(ValueError, match="full_coherency=True"):
-        DICalibration(obs, jones, obs.vis)
+        DICalibration(obs, jones, fixed(obs.vis, obs.polarization_labels))
 
 
 def test_a_model_that_does_not_return_one_value_per_point_raises():
