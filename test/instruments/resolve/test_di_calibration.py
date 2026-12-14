@@ -8,12 +8,16 @@ import pytest
 from numpy.testing import assert_allclose
 
 import jubik as ju
+import jubik.instruments.resolve as rve
+from astropy import units as u
+from astropy.coordinates import SkyCoord
 from jubik.instruments.resolve.calibration import (
     DICalibration,
     JonesMatrix,
     coherency_products,
     jones_axes,
 )
+from jubik.instruments.resolve.conventions import RESPONSE_SPATIAL_UNIT
 from jubik.instruments.resolve.likelihood import build_likelihood
 
 from generate_test_obs import generate_random_obs
@@ -139,6 +143,41 @@ def test_leakage_on_parallel_hands_reads_the_cross_hands_of_the_sky():
     # without leakage the extra products are not read
     gain = DICalibration(obs, [jones("G", shapes["G"])], sky)
     assert_allclose(gain(x), expected(obs, [x["G"]], sky, sky_labels), rtol=1e-12)
+
+
+def test_leakage_on_the_response_of_a_polarized_point_source():
+    # data stored as LL, RR: not in the order of the coherency matrix
+    obs = random_obs(("LL", "RR"))
+    _, n_ant, n_time, _ = jones_axes(obs).shape
+    center = SkyCoord(ra=np.nan * u.rad, dec=np.nan * u.rad)
+    fov = u.Quantity([8, 8], u.arcsec)  # Nyquist above the longest baseline
+    grid = ju.Grid(
+        spatial=ju.wcs.WcsAstropy(center=center, shape=(32, 32), fov=fov),
+        spectral=ju.color.Color.from_central_frequencies(obs.freq),
+        polarization=ju.polarization.PolarizationType(("I", "Q", "U", "V")),
+    )
+    response = rve.interferometry_response(
+        obs, grid, rve.parse.FinufftSettings(epsilon=1e-12),
+        sky_key="sky", full_coherency=True,
+    )  # fmt: skip
+    # a point source in the phase center has the same visibility on every row
+    i, q, u_, v = 1.0, 0.3, -0.4, 0.2
+    dvol = grid.spatial.dvol.to(RESPONSE_SPATIAL_UNIT**2).value
+    image = np.zeros(grid.shape)
+    image[:, 0, :, 16, 16] = np.array([i, q, u_, v])[:, None] / dvol
+    # the coherency of circular feeds, written out
+    planes = {"RR": i + v, "RL": q + 1j * u_, "LR": q - 1j * u_, "LL": i - v}
+    sky = np.stack([np.full(obs.vis.shape[1:], value) for value in planes.values()])
+    shapes = {"D": (4, n_ant, 1, 1), "G": (2, n_ant, n_time, 1)}
+    x = {name: random_complex(shape) for name, shape in shapes.items()}
+
+    calibration = DICalibration(obs, [jones(n, s) for n, s in shapes.items()], response)
+
+    assert_allclose(
+        calibration(x | {"sky": image}),
+        expected(obs, list(x.values()), sky, tuple(planes)),
+        rtol=1e-9,
+    )
 
 
 def test_stokes_i_data_take_a_scalar_gain():
