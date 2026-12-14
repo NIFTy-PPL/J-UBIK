@@ -63,6 +63,10 @@ class DICalibration(jft.Model):
     correlator. `p` is `ant1` of the row, `q` is `ant2`. If no entry is full,
     the visibility `ab` reduces to `g_pa * B_ab * conj(g_qb)`.
 
+    Two models that name the same latent with the same shape share it: it is
+    one parameter, which both read. Only its starting value depends on the
+    order: `init` takes it from the last model that names it, the sky last.
+
     Parameters
     ----------
     observation: Observation
