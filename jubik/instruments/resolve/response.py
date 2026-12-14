@@ -32,7 +32,7 @@ from .conventions import (
 )
 from .data.data_modify.frequency import restrict_by_freq
 from .data.data_modify.time import restrict_by_time
-from .calibration.jones import coherency_products
+from .coherency import SkyCoherency, feeds
 from .data.observation import Observation
 from .parse.response import CufinufftSettings, Ducc0Settings, FinufftSettings
 from .util import calculate_phase_offset_to_image_center
@@ -106,7 +106,7 @@ def interferometry_response(
     beam: Array | None = None,
     sky_key: str | None = None,
     full_coherency: bool = False,
-) -> jft.Model:
+) -> SkyCoherency:
     """Build the Stokes gridding and data-polarization conversion chain.
 
     The response is linear in the sky; response_adjoint is its Hermitian
@@ -168,7 +168,13 @@ def interferometry_response(
         products of the data's feeds, the data's products first, e.g.
         `(RR, LL, RL, LR)`; data that store all four are unchanged.
         `DICalibration` needs True for a full Jones matrix (leakage) on data
-        without the cross hands RL and LR. See `coherency_products`.
+        without the cross hands RL and LR.
+
+    Returns
+    -------
+    SkyCoherency
+        The model visibilities, labelled with the correlation of each entry,
+        `polarization_labels`.
 
     Raises
     ------
@@ -291,7 +297,7 @@ def interferometry_response(
         raise RuntimeError("This should not happen. Please report.")
 
     inp_pol = sky_grid.polarization
-    out_pol = coherency_products(observation, full_coherency)
+    out_pol = _coherency_products(observation, full_coherency)
     convert_polarization = build_polarization_conversion(
         inp_pol, out_pol, assume_missing_stokes_zero=True
     )
@@ -313,8 +319,37 @@ def interferometry_response(
     sky = jft.ShapeWithDtype(sky_grid.shape, dtypes.canonicalize_dtype(float))
     response = apply_R if beam is None else lambda x: apply_R(beam * x)
     if sky_key is None:
-        return jft.Model(response, domain=sky)
-    return jft.Model(lambda x: response(x[sky_key]), domain={sky_key: sky})
+        return SkyCoherency(response, domain=sky, polarization_labels=out_pol)
+    return SkyCoherency(
+        lambda x: response(x[sky_key]), domain={sky_key: sky}, polarization_labels=out_pol
+    )
+
+
+def _coherency_products(
+    observation: Observation, full_coherency: bool
+) -> tuple[str, ...]:
+    """The correlation products `interferometry_response` predicts.
+
+    A full Jones matrix (leakage) mixes the feeds: the measured RR also
+    contains the RL and LR of the model. With `full_coherency` the model
+    therefore carries every product of the feed basis, the data's products
+    first, then the missing ones in the order of the coherency matrix:
+    `("RR", "LL")` becomes `("RR", "LL", "RL", "LR")`. Data with all
+    products, or with one feed, are unchanged.
+
+    Raises
+    ------
+    ValueError
+        If `full_coherency` is set and the data are Stokes, not correlation
+        products of feeds.
+    """
+    labels = observation.polarization_labels
+    if not full_coherency:
+        return labels
+    basis = feeds(labels)
+    if len(basis) == 1:  # one feed, or the pseudo feed of Stokes I data
+        return labels
+    return labels + tuple(a + b for a in basis for b in basis if a + b not in labels)
 
 
 def interferometry_response_ducc(

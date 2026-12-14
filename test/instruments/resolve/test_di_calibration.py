@@ -11,12 +11,8 @@ import jubik as ju
 import jubik.instruments.resolve as rve
 from astropy import units as u
 from astropy.coordinates import SkyCoord
-from jubik.instruments.resolve.calibration import (
-    DICalibration,
-    JonesMatrix,
-    coherency_products,
-    jones_axes,
-)
+from jubik.instruments.resolve.calibration import DICalibration, JonesMatrix, jones_axes
+from jubik.instruments.resolve.coherency import SkyCoherency, correlation_indices
 from jubik.instruments.resolve.conventions import RESPONSE_SPATIAL_UNIT
 from jubik.instruments.resolve.likelihood import build_likelihood
 
@@ -48,6 +44,13 @@ def jones(name, shape):
 
 def random_complex(shape):
     return RNG.normal(size=shape) + 1j * RNG.normal(size=shape)
+
+
+def fixed(values, labels):
+    """A sky coherency without latents, its planes the products `labels`."""
+    return SkyCoherency(
+        lambda x: values, domain={}, init=lambda key: {}, polarization_labels=labels
+    )
 
 
 def matrix_of(values, axes, antenna, time, channel):
@@ -99,7 +102,9 @@ def test_diagonal_jones_multiply_the_parallel_hands():
     x = {name: random_complex(shape) for name, shape in shapes.items()}
     sky = random_complex(obs.vis.shape)
 
-    calibration = DICalibration(obs, [jones(n, s) for n, s in shapes.items()], sky)
+    calibration = DICalibration(
+        obs, [jones(n, s) for n, s in shapes.items()], fixed(sky, obs.polarization_labels)
+    )
 
     assert_allclose(calibration(x), expected(obs, list(x.values()), sky), rtol=1e-12)
 
@@ -111,19 +116,11 @@ def test_full_jones_mix_the_feeds_in_list_order():
     x = {name: random_complex(shape) for name, shape in shapes.items()}
     sky = random_complex(obs.vis.shape)
 
-    calibration = DICalibration(obs, [jones(n, s) for n, s in shapes.items()], sky)
+    calibration = DICalibration(
+        obs, [jones(n, s) for n, s in shapes.items()], fixed(sky, obs.polarization_labels)
+    )
 
     assert_allclose(calibration(x), expected(obs, list(x.values()), sky), rtol=1e-12)
-
-
-def test_full_coherency_adds_the_missing_products_of_the_feeds():
-    assert coherency_products(random_obs(("LL", "RR"))) == ("LL", "RR")
-    assert coherency_products(random_obs(("LL", "RR")), True) == ("LL", "RR", "RL", "LR")
-    assert coherency_products(random_obs(("XX", "YY")), True) == ("XX", "YY", "XY", "YX")
-    full = ("RR", "RL", "LR", "LL")
-    assert coherency_products(random_obs(full), True) == full
-    assert coherency_products(random_obs(("RR",)), True) == ("RR",)
-    assert coherency_products(random_obs(("I",)), True) == ("I",)
 
 
 def test_leakage_on_parallel_hands_reads_the_cross_hands_of_the_sky():
@@ -131,17 +128,19 @@ def test_leakage_on_parallel_hands_reads_the_cross_hands_of_the_sky():
     _, n_ant, n_time, n_freq = jones_axes(obs).shape
     shapes = {"D": (4, n_ant, 1, 1), "G": (2, n_ant, n_time, 1)}
     x = {name: random_complex(shape) for name, shape in shapes.items()}
-    sky_labels = coherency_products(obs, full_coherency=True)
+    sky_labels = ("LL", "RR", "RL", "LR")  # the order of full_coherency
     sky = random_complex((len(sky_labels),) + obs.vis.shape[1:])
 
-    calibration = DICalibration(obs, [jones(n, s) for n, s in shapes.items()], sky)
+    calibration = DICalibration(
+        obs, [jones(n, s) for n, s in shapes.items()], fixed(sky, sky_labels)
+    )
 
     assert calibration(x).shape == obs.vis.shape
     assert_allclose(
         calibration(x), expected(obs, list(x.values()), sky, sky_labels), rtol=1e-12
     )
     # without leakage the extra products are not read
-    gain = DICalibration(obs, [jones("G", shapes["G"])], sky)
+    gain = DICalibration(obs, [jones("G", shapes["G"])], fixed(sky, sky_labels))
     assert_allclose(gain(x), expected(obs, [x["G"]], sky, sky_labels), rtol=1e-12)
 
 
@@ -180,6 +179,64 @@ def test_leakage_on_the_response_of_a_polarized_point_source():
     )
 
 
+def test_the_sky_planes_are_read_by_their_labels_in_any_order():
+    # anpo's case: data stored as LL, RR, a sky in the order of the coherency
+    # matrix, as a measurement set stores it
+    obs = random_obs(("LL", "RR"))
+    _, n_ant, n_time, _ = jones_axes(obs).shape
+    shapes = {"D": (4, n_ant, 1, 1), "G": (2, n_ant, n_time, 1)}
+    x = {name: random_complex(shape) for name, shape in shapes.items()}
+    matrices = [jones(n, s) for n, s in shapes.items()]
+    matrix_order = ("RR", "RL", "LR", "LL")
+    sky = random_complex((4,) + obs.vis.shape[1:])
+    response_order = ("LL", "RR", "RL", "LR")
+    reordered = [matrix_order.index(p) for p in response_order]
+
+    in_matrix_order = DICalibration(obs, matrices, fixed(sky, matrix_order))
+    in_response_order = DICalibration(
+        obs, matrices, fixed(sky[reordered], response_order)
+    )
+
+    reference = expected(obs, list(x.values()), sky, matrix_order)
+    assert_allclose(in_matrix_order(x), reference, rtol=1e-12)
+    assert_allclose(in_response_order(x), reference, rtol=1e-12)
+
+
+def test_correlation_indices_read_only_the_feeds_of_the_data():
+    matrix_order = ("RR", "RL", "LR", "LL")
+    for labels, indices in (
+        (("RR", "LL"), {("R", "R"): 0, ("R", "L"): 1, ("L", "R"): 2, ("L", "L"): 3}),
+        (("RR",), {("R", "R"): 0}),
+        (("LL",), {("L", "L"): 3}),
+    ):
+        obs = random_obs(labels)
+        sky = fixed(np.zeros((4,) + obs.vis.shape[1:]), matrix_order)
+        assert correlation_indices(sky, obs) == indices
+    stokes_i = random_obs(("I",))
+    assert correlation_indices(fixed(stokes_i.vis, ("I",)), stokes_i) == {("I", "I"): 0}
+
+    stokes = random_obs(("I", "Q", "U", "V"))
+    with pytest.raises(ValueError, match="no feeds"):
+        correlation_indices(fixed(stokes.vis, stokes.polarization_labels), stokes)
+    rr = random_obs(("RR",))
+    for other in (("XX",), ("I",), ("RR", "Q")):
+        sky = fixed(np.zeros((len(other),) + rr.vis.shape[1:]), other)
+        with pytest.raises(ValueError, match="different feeds"):
+            correlation_indices(sky, rr)
+
+
+def test_single_hand_data_read_their_hand_of_a_full_sky():
+    obs = random_obs(("RR",))
+    shape = jones_axes(obs).shape
+    x = {"G": random_complex(shape)}
+    rr_last = ("LL", "RL", "LR", "RR")
+    sky = random_complex((4,) + obs.vis.shape[1:])
+
+    calibration = DICalibration(obs, [jones("G", shape)], fixed(sky, rr_last))
+
+    assert_allclose(calibration(x), expected(obs, [x["G"]], sky[3:], ("RR",)), rtol=1e-12)
+
+
 def test_stokes_i_data_take_a_scalar_gain():
     obs = random_obs(("I",))
     shape = jones_axes(obs).shape
@@ -187,7 +244,7 @@ def test_stokes_i_data_take_a_scalar_gain():
     x = {"G": random_complex(shape)}
     sky = random_complex(obs.vis.shape)
 
-    calibration = DICalibration(obs, [jones("G", shape)], sky)
+    calibration = DICalibration(obs, [jones("G", shape)], fixed(sky, ("I",)))
 
     gain = x["G"][0]
     time = np.searchsorted(jones_axes(obs).times, obs.time)
@@ -200,7 +257,11 @@ def test_sky_model_joins_the_domain_and_the_likelihood():
     shape = jones_axes(obs).shape
     # any model with the target of a `JonesMatrix` is an effect
     gain = jft.Model(lambda x: jnp.exp(1j * x["phase"]), domain={"phase": jft.ShapeWithDtype(shape)})
-    sky = jft.Model(lambda x: x["s"] * obs.vis, domain={"s": jft.ShapeWithDtype(())})
+    sky = SkyCoherency(
+        lambda x: x["s"] * obs.vis,
+        domain={"s": jft.ShapeWithDtype(())},
+        polarization_labels=obs.polarization_labels,
+    )
 
     calibration = DICalibration(obs, [gain], sky)
     start = calibration.init(jax.random.PRNGKey(0))
@@ -214,7 +275,8 @@ def test_sky_model_joins_the_domain_and_the_likelihood():
 def test_misfits_raise():
     obs = random_obs(("RR", "LL"))
     _, n_ant, n_time, n_freq = jones_axes(obs).shape
-    sky = np.zeros(obs.vis.shape, complex)
+    zeros = np.zeros(obs.vis.shape, complex)
+    sky = fixed(zeros, obs.polarization_labels)
 
     with pytest.raises(ValueError, match="full_coherency=True"):
         DICalibration(obs, [jones("D", (4, n_ant, 1, 1))], sky)
@@ -222,7 +284,8 @@ def test_misfits_raise():
         one_feed = random_obs(single)
         n = jones_axes(one_feed).shape[1]
         with pytest.raises(ValueError, match="not supported yet"):
-            DICalibration(one_feed, [jones("D", (4, n, 1, 1))], one_feed.vis)
+            sky_one = fixed(one_feed.vis, one_feed.polarization_labels)
+            DICalibration(one_feed, [jones("D", (4, n, 1, 1))], sky_one)
     with pytest.raises(ValueError, match=f"G has {n_ant + 1} antennas.* 1 or {n_ant}"):
         DICalibration(obs, [jones("G", (2, n_ant + 1, 1, 1))], sky)
     with pytest.raises(ValueError, match=f"G has 3 frequencies.* 1 or {n_freq}"):
@@ -233,8 +296,27 @@ def test_misfits_raise():
     three_pols = jft.Model(lambda x: x["g"], domain={"g": jft.ShapeWithDtype((3, n_ant, 1, 1))})
     with pytest.raises(ValueError, match=r"0 has n_pol 3, .* allow \[1, 2, 4\]"):
         DICalibration(obs, [three_pols], sky)
-    with pytest.raises(ValueError, match="sky coherency"):
-        DICalibration(obs, [jones("G", (2, n_ant, 1, 1))], sky[:1])
+    gain = [jones("G", (2, n_ant, 1, 1))]
+    with pytest.raises(TypeError, match="SkyCoherency"):
+        DICalibration(obs, gain, zeros)
+    with pytest.raises(ValueError, match=r"misses \['LL'\]"):
+        DICalibration(obs, gain, fixed(zeros[:1], ("RR",)))
+    with pytest.raises(ValueError, match="different feeds"):
+        DICalibration(obs, gain, fixed(np.zeros((3,) + zeros.shape[1:]), ("RR", "LL", "XX")))
+    with pytest.raises(ValueError, match="rows and channels differ"):
+        DICalibration(obs, gain, fixed(zeros[:, 1:], obs.polarization_labels))
+    with pytest.raises(ValueError, match="a label appears twice"):
+        fixed(zeros, ("RR", "RR"))
+    with pytest.raises(ValueError, match="1 polarization labels .* for a first axis of 2"):
+        fixed(zeros, ("RR",))
+    with pytest.raises(TypeError, match="tuple of labels"):
+        fixed(zeros[:1], "RR")
+    for typo in ("R", "", "RLR"):  # the letters of a feed basis, but no correlation
+        with pytest.raises(ValueError, match="unknown polarization labels"):
+            fixed(zeros, ("RR", typo))
+    for shape in ((), (2, obs.nrow)):
+        with pytest.raises(ValueError, match="n_pol, n_row, n_frequency"):
+            fixed(np.zeros(shape), ("RR", "LL")[: (shape or (1,))[0]])
     with pytest.raises(ValueError, match="two shapes"):
         clash = [jones("g", (2, n_ant, 1, 1)), jones("g", (2, 1, 1, n_freq))]
         DICalibration(obs, clash, sky)

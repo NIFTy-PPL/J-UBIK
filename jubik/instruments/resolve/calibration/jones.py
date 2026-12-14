@@ -5,13 +5,14 @@ A `JonesMatrix` models one effect (gain, bandpass, delay, leakage) on the
 applies them to the model visibilities, see `di_calibration.py`.
 """
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import nifty.re as jft
 import numpy as np
 from jax import Array
 
+from ..coherency import feeds
 from ..data.observation import Observation
 
 
@@ -61,57 +62,9 @@ def jones_axes(observation: Observation) -> JonesAxes:
     positions = observation.antenna_positions
     if positions.only_imaging:
         raise ValueError("the observation has no antenna and time columns")
-    feeds = _feeds(observation.polarization_labels)
+    feed_basis = feeds(observation.polarization_labels)
     antennas = np.unique([positions.ant1, positions.ant2])
-    return JonesAxes(feeds, antennas, np.unique(positions.time), observation.freq)
-
-
-def coherency_products(
-    observation: Observation, full_coherency: bool = False
-) -> tuple[str, ...]:
-    """The correlation products of the model visibilities of `observation`.
-
-    The data store some of the products of the two feeds of the antennas,
-    for example the parallel hands RR and LL of the full coherency
-    `[[RR, RL], [LR, LL]]`. A full Jones matrix (leakage) mixes the feeds:
-    the measured RR also contains the RL and LR of the model. With
-    `full_coherency` the model therefore carries every product of the feed
-    basis, the data's products first, then the missing ones in the order of
-    the coherency matrix: `("RR", "LL")` becomes `("RR", "LL", "RL", "LR")`.
-
-    `interferometry_response` predicts these products and `DICalibration`
-    reads them, so the order has this one owner.
-
-    Parameters
-    ----------
-    observation: Observation
-        Provides the products the data store, `polarization_labels`.
-    full_coherency: bool
-        False gives the data's products, True adds the missing products of
-        the feed basis. Data with all products, or with one feed, are
-        unchanged.
-
-    Raises
-    ------
-    ValueError
-        If `full_coherency` is set and the data are Stokes, not correlation
-        products of feeds.
-    """
-    labels = observation.polarization_labels
-    if not full_coherency:
-        return labels
-    feeds = _feeds(labels)
-    if len(feeds) == 1:  # one feed, or the pseudo feed of Stokes I data
-        return labels
-    return labels + tuple(a + b for a in feeds for b in feeds if a + b not in labels)
-
-
-def _feeds(labels: Sequence[str]) -> tuple[str, ...]:
-    """The feeds of the products `labels`, in Jones order."""
-    for basis in ("I", "RL", "XY"):  # Stokes I is the product "II" of the feed "I"
-        if all(set(label) <= set(basis) for label in labels):
-            return tuple(f for f in basis if any(f in label for label in labels))
-    raise ValueError(f"no feeds for the polarizations {labels}")
+    return JonesAxes(feed_basis, antennas, np.unique(positions.time), observation.freq)
 
 
 class JonesMatrix(jft.Model):

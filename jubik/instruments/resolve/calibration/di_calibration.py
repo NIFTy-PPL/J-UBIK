@@ -24,10 +24,10 @@ import jax.numpy as jnp
 import nifty.re as jft
 import numpy as np
 from jax import Array
-from numpy.typing import ArrayLike
 
+from ..coherency import SkyCoherency, correlation_indices
 from ..data.observation import Observation
-from .jones import coherency_products, jones_axes
+from .jones import jones_axes
 
 # the axes of a Jones matrix after n_pol
 AXES = ("antennas", "times", "frequencies")
@@ -76,20 +76,26 @@ class DICalibration(jft.Model):
     jones_matrices: Sequence[jft.Model]
         The effects in the order of the matrix product. Each has the target
         of a `JonesMatrix`.
-    sky_coherency: jft.Model | ArrayLike
-        The uncorrupted model visibilities in the products of
-        `coherency_products(observation, full_coherency)`: the data's products,
-        or with `full_coherency` all products of the feed basis, which a full
-        Jones matrix on data without cross hands needs. A model for
-        self-calibration, with named latents (`sky_key` of
-        `interferometry_response`). A fixed array for a calibration step.
-        The output has the data's products either way.
+    sky_coherency: SkyCoherency
+        The uncorrupted model visibilities, labelled with the correlation of
+        each entry of the first axis, in any order. It holds at least the
+        data's correlations, and all correlations of the data's feeds if a
+        Jones matrix is full: leakage on data without cross hands needs
+        `interferometry_response(..., full_coherency=True)`. Correlations of
+        feeds the data do not have are not read, see `correlation_indices`.
+        The model of `interferometry_response` for self-calibration, with
+        named latents (`sky_key`). A fixed model for a calibration step,
+        wrapped in a `SkyCoherency` with its `polarization_labels`. The output
+        has the data's products in the data's order.
 
     Raises
     ------
+    TypeError
+        If the sky coherency is not a `SkyCoherency`: without labels it is
+        unknown which correlation each entry holds.
     ValueError
         If a Jones matrix or the sky coherency does not fit the observation,
-        a full Jones matrix meets a sky coherency without all four products,
+        a full Jones matrix meets a sky coherency without all four correlations,
         or two models name the same latent with different shapes.
 
     Examples
@@ -108,14 +114,17 @@ class DICalibration(jft.Model):
         self,
         observation: Observation,
         jones_matrices: Sequence[jft.Model],
-        sky_coherency: jft.Model | ArrayLike,
+        sky_coherency: SkyCoherency,
     ):
         axes = jones_axes(observation)
         n_feed = len(axes.feeds)
         labels = observation.polarization_labels
-        if not isinstance(sky_coherency, jft.Model):  # a model without latents
-            fixed = sky_coherency
-            sky_coherency = jft.Model(lambda x: fixed, domain={}, init=lambda key: {})
+        if not isinstance(sky_coherency, SkyCoherency):
+            raise TypeError(
+                "the sky coherency must say which correlation each entry holds: pass the "
+                "model of `interferometry_response`, or wrap a fixed model in a "
+                f"`SkyCoherency` with its `polarization_labels`, got {type(sky_coherency)}"
+            )
         jones_matrices = list(jones_matrices)
         models = [*jones_matrices, sky_coherency]
         if not jones_matrices or not all(isinstance(m.domain, dict) for m in models):
@@ -147,17 +156,8 @@ class DICalibration(jft.Model):
                         f"Jones matrix {name} has {s} {axis}, the data have {f}: "
                         f"the axis needs the length 1 or {f}"
                     )
-        # the data's products, or all of the feed basis, see `coherency_products`
-        shape = tuple(sky_coherency.target.shape)
-        for full_coherency in (False, True):
-            sky_labels = coherency_products(observation, full_coherency)
-            if shape == (len(sky_labels),) + observation.vis.shape[1:]:
-                break
-        else:
-            raise ValueError(
-                f"sky coherency {shape}, data {observation.vis.shape}, "
-                f"full coherency {coherency_products(observation, True)}"
-            )
+        # each correlation is read by its label, in whatever order the sky holds them
+        sky_indices = correlation_indices(sky_coherency, observation)
         domain = {}
         for model in models:
             clash = [k for k, v in model.domain.items() if domain.get(k, v) != v]
@@ -168,13 +168,13 @@ class DICalibration(jft.Model):
         # the visibility `k` is the product of the feeds `a` of ant1, `b` of ant2
         feed = axes.feeds.index
         self._products = [(feed(label[0]), feed(label[-1])) for label in labels]
-        self._sky_row = {(feed(l[0]), feed(l[-1])): k for k, l in enumerate(sky_labels)}
+        self._sky_index = {(feed(a), feed(b)): k for (a, b), k in sky_indices.items()}
         full = any(m.target.shape[0] == n_feed**2 > 1 for m in jones_matrices)
-        if full and len(sky_labels) != n_feed**2:
+        if full and len(sky_indices) != n_feed**2:
             raise ValueError(
                 f"a full Jones matrix mixes the feeds {axes.feeds}: the sky coherency "
-                f"needs all their products, not {sky_labels}; build the response "
-                "with `full_coherency=True`"
+                f"needs all their correlations, not {sky_coherency.polarization_labels}; "
+                "build the response with `full_coherency=True`"
             )
 
         positions = observation.antenna_positions
@@ -210,7 +210,7 @@ class DICalibration(jft.Model):
         # sum over c, d of J_p[a, c] B[c, d] conj(J_q[b, d])
         def measured(a: int, b: int) -> Array:
             terms = (
-                u * sky[self._sky_row[c, d]] * v
+                u * sky[self._sky_index[c, d]] * v
                 for (a_, c), u in jones1.items() if a_ == a
                 for (b_, d), v in jones2.items() if b_ == b
             )  # fmt: skip
