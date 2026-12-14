@@ -2,6 +2,7 @@
 
 import jax
 import jax.numpy as jnp
+from jax.test_util import check_grads
 import nifty.re as jft
 import numpy as np
 import pytest
@@ -107,6 +108,57 @@ def test_diagonal_jones_multiply_the_parallel_hands():
     )
 
     assert_allclose(calibration(x), expected(obs, list(x.values()), sky), rtol=1e-12)
+
+
+def test_singleton_antenna_and_time_axes_match_values_and_gradients():
+    obs = random_obs(("LL", "RR"))
+    _, n_ant, n_time, n_freq = jones_axes(obs).shape
+    sky_labels = ("LL", "RR", "RL", "LR")
+    sky = random_complex((4,) + obs.vis.shape[1:])
+    sky_model = fixed(sky, sky_labels)
+
+    for n_pol, na, nt, nf in (
+        (1, 1, 1, 1),
+        (1, 1, n_time, 1),
+        (2, 1, 1, 1),
+        (2, 1, 1, n_freq),
+        (2, n_ant, 1, n_freq),
+        (2, 1, n_time, 1),
+        (2, n_ant, n_time, 1),
+        (4, 1, 1, 1),
+        (4, n_ant, 1, 1),
+    ):
+        shape = (n_pol, na, nt, nf)
+        domain = {
+            "re": jft.ShapeWithDtype(shape, float),
+            "im": jft.ShapeWithDtype(shape, float),
+        }
+        init = lambda key, shape=shape: {"re": jnp.zeros(shape), "im": jnp.zeros(shape)}
+        effect = JonesMatrix(
+            lambda x: x["re"] + 1j * x["im"], name="J", domain=domain, init=init
+        )
+        full_effect = JonesMatrix(
+            lambda x: jnp.broadcast_to(x["re"] + 1j * x["im"], (n_pol, n_ant, n_time, n_freq)),
+            name="J_full",
+            domain=domain,
+            init=init,
+        )
+        cal = DICalibration(obs, [effect], sky_model)
+        ref = DICalibration(obs, [full_effect], sky_model)
+
+        x = {"re": RNG.normal(size=shape), "im": RNG.normal(size=shape)}
+        vis = jax.jit(cal)(x)
+        assert vis.shape == obs.vis.shape
+        assert_allclose(vis, expected(obs, [x["re"] + 1j * x["im"]], sky, sky_labels), rtol=1e-12)
+
+        energy = build_likelihood(obs, cal).energy
+        grad = jax.jit(jax.grad(energy))(x)
+        ref_grad = jax.jit(jax.grad(build_likelihood(obs, ref).energy))(x)
+        for key in ("re", "im"):
+            assert grad[key].shape == shape
+            assert_allclose(grad[key], ref_grad[key], rtol=1e-12)
+        if (n_pol, na, nt, nf) in ((1, 1, 1, 1), (4, n_ant, 1, 1)):
+            check_grads(energy, (x,), order=1, modes=("rev",))
 
 
 def test_full_jones_mix_the_feeds_in_list_order():

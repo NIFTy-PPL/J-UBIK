@@ -27,7 +27,7 @@ from jax import Array
 
 from ..coherency import SkyCoherency, correlation_indices
 from ..data.observation import Observation
-from .jones import jones_axes
+from .jones import JonesAxes, jones_axes
 
 # the axes of a Jones matrix after n_pol
 AXES = ("antennas", "times", "frequencies")
@@ -52,6 +52,50 @@ def _matmul(m: Elements, n: Elements) -> Elements:
             if c == c_:
                 out[a, b] = out[a, b] + u * v if (a, b) in out else u * v
     return out
+
+
+def _validate_jones(
+    jones: jft.Model, position: int, axes: JonesAxes, labels: tuple[str, ...]
+) -> None:
+    """Raise if the target of `jones` does not fit the data on `axes`."""
+    n_feed = len(axes.feeds)
+    name = getattr(jones, "name", None) or position
+    if len(jones.target.shape) != 4:
+        raise ValueError(
+            f"Jones matrix {name} has the shape {jones.target.shape}, "
+            "it needs four axes (n_pol, n_antenna, n_time, n_frequency)"
+        )
+    n_pol, *shape = jones.target.shape
+    # shortcut: one feed in the bookkeeping, needs the feed basis (R, L) for one hand
+    if n_pol == 4 and n_feed == 1:
+        raise ValueError(
+            f"Jones matrix {name} is full, but the data {labels} hold one "
+            f"feed {axes.feeds}: full Jones matrices on single-hand or "
+            "Stokes I data are not supported yet, use a scalar one"
+        )
+    allowed = sorted({1, n_feed, n_feed**2})
+    if n_pol not in allowed:
+        raise ValueError(
+            f"Jones matrix {name} has n_pol {n_pol}, the data with the "
+            f"feeds {axes.feeds} allow {allowed}"
+        )
+    for axis, s, f in zip(AXES, shape, axes.shape[1:], strict=True):
+        if s not in (1, f):
+            raise ValueError(
+                f"Jones matrix {name} has {s} {axis}, the data have {f}: "
+                f"the axis needs the length 1 or {f}"
+            )
+
+
+def _merge_domains(models: Sequence[jft.Model]) -> dict:
+    """One domain of the named latents of all models; a shared name needs one shape."""
+    domain = {}
+    for model in models:
+        clash = [k for k, v in model.domain.items() if domain.get(k, v) != v]
+        if clash:
+            raise ValueError(f"the latents {clash} have two shapes")
+        domain |= model.domain
+    return domain
 
 
 class DICalibration(jft.Model):
@@ -130,40 +174,10 @@ class DICalibration(jft.Model):
         if not jones_matrices or not all(isinstance(m.domain, dict) for m in models):
             raise ValueError("needs Jones matrices, and named latents for all models")
         for position, jones in enumerate(jones_matrices):
-            name = getattr(jones, "name", None) or position
-            if len(jones.target.shape) != 4:
-                raise ValueError(
-                    f"Jones matrix {name} has the shape {jones.target.shape}, "
-                    "it needs four axes (n_pol, n_antenna, n_time, n_frequency)"
-                )
-            n_pol, *shape = jones.target.shape
-            # shortcut: one feed in the bookkeeping, needs the feed basis (R, L) for one hand
-            if n_pol == 4 and n_feed == 1:
-                raise ValueError(
-                    f"Jones matrix {name} is full, but the data {labels} hold one "
-                    f"feed {axes.feeds}: full Jones matrices on single-hand or "
-                    "Stokes I data are not supported yet, use a scalar one"
-                )
-            allowed = sorted({1, n_feed, n_feed**2})
-            if n_pol not in allowed:
-                raise ValueError(
-                    f"Jones matrix {name} has n_pol {n_pol}, the data with the "
-                    f"feeds {axes.feeds} allow {allowed}"
-                )
-            for axis, s, f in zip(AXES, shape, axes.shape[1:], strict=True):
-                if s not in (1, f):
-                    raise ValueError(
-                        f"Jones matrix {name} has {s} {axis}, the data have {f}: "
-                        f"the axis needs the length 1 or {f}"
-                    )
+            _validate_jones(jones, position, axes, labels)
         # each correlation is read by its label, in whatever order the sky holds them
         sky_indices = correlation_indices(sky_coherency, observation)
-        domain = {}
-        for model in models:
-            clash = [k for k, v in model.domain.items() if domain.get(k, v) != v]
-            if clash:
-                raise ValueError(f"the latents {clash} have two shapes")
-            domain |= model.domain
+        domain = _merge_domains(models)
 
         # the visibility `k` is the product of the feeds `a` of ant1, `b` of ant2
         feed = axes.feeds.index
@@ -181,7 +195,7 @@ class DICalibration(jft.Model):
         self._ant1 = np.searchsorted(axes.antennas, positions.ant1)
         self._ant2 = np.searchsorted(axes.antennas, positions.ant2)
         self._time = np.searchsorted(axes.times, positions.time)
-        self._n_feed, self._cube = n_feed, axes.shape[1:3]
+        self._n_feed = n_feed
         self.jones_matrices = jones_matrices
         self.sky_coherency = sky_coherency
 
@@ -198,13 +212,16 @@ class DICalibration(jft.Model):
         effects = (_elements(j(x), self._n_feed) for j in self.jones_matrices)
         jones = reduce(_matmul, effects)
 
-        # (n_antenna|1, n_time|1, n_freq|1) -> (n_row, n_freq|1)
+        # (n_antenna|1, n_time|1, n_freq|1) -> (n_row|1, n_freq|1)
         def rows(element: Array, ant: np.ndarray) -> Array:
-            element = jnp.broadcast_to(element, self._cube + element.shape[2:])
-            return element[ant, self._time]
+            if element.shape[:2] == (1, 1):
+                return element[0:1, 0]
+            a = 0 if element.shape[0] == 1 else ant
+            t = 0 if element.shape[1] == 1 else self._time
+            return element[a, t]
 
         jones1 = {k: rows(v, self._ant1) for k, v in jones.items()}
-        jones2 = {k: rows(v, self._ant2).conj() for k, v in jones.items()}
+        jones2 = {k: rows(v.conj(), self._ant2) for k, v in jones.items()}
         sky = self.sky_coherency(x)
 
         # sum over c, d of J_p[a, c] B[c, d] conj(J_q[b, d])
