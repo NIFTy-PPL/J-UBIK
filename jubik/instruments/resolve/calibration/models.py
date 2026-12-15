@@ -17,6 +17,7 @@ import numpy as np
 from ....models.distributions import build_parametric_prior_from_prior_config
 from ..parse.calibration import (
     ConstantConfig,
+    IntegratedWienerConfig,
     OrnsteinUhlenbeckConfig,
     PiecewiseConstantConfig,
     WienerConfig,
@@ -36,21 +37,52 @@ def build_constant(config: ConstantConfig, points: np.ndarray, prefix: str):
     )
 
 
+def _grid(points: np.ndarray, dt: float) -> tuple[float, np.ndarray]:
+    """The span of `points` and a regular grid over it in steps of at most `dt`.
+
+    The last point is the last knot, so the `deviations` of a walk hold there
+    exactly. A single point at zero gets one step of `dt`.
+    """
+    span = float(points.max()) or dt
+    n_steps = int(np.ceil(span / dt))
+    return span, np.linspace(0.0, span, n_steps + 1)
+
+
 @register_model("wiener", WienerConfig)
 def build_wiener(config: WienerConfig, points: np.ndarray, prefix: str):
-    n_steps = max(1, int(np.ceil(points.max() / config.dt)))
-    # the wander over the n_steps of dt is sigma * sqrt(n_steps * dt)
-    root_span = np.sqrt(n_steps * config.dt)
+    span, grid = _grid(points, config.dt)
+    # the wander over the span is sigma * sqrt(span)
     walk = jft.WienerProcess(
         x0=config.intercept,
-        sigma=tuple(v / root_span for v in config.deviations),
-        dt=config.dt,
+        sigma=tuple(v / np.sqrt(span) for v in config.deviations),
+        dt=grid[1],
         name=prefix,
-        N_steps=n_steps,
+        N_steps=len(grid) - 1,
     )
-    grid = config.dt * np.arange(n_steps + 1)
     return jft.Model(
         lambda x: jnp.interp(points, grid, walk(x)), domain=walk.domain, init=walk.init
+    )
+
+
+@register_model("integrated_wiener", IntegratedWienerConfig)
+def build_integrated_wiener(
+    config: IntegratedWienerConfig, points: np.ndarray, prefix: str
+):
+    span, grid = _grid(points, config.dt)
+    # the value leaves its straight line by sigma * sqrt(span**3 / 3) over the span
+    root_span = np.sqrt(span**3 / 3)
+    start = tuple(np.array(v) for v in zip(config.intercept, config.slope))
+    curve = jft.IntegratedWienerProcess(
+        x0=start,  # (mean, std) of (value, slope)
+        sigma=tuple(v / root_span for v in config.deviations),
+        dt=grid[1],
+        name=prefix,
+        N_steps=len(grid) - 1,
+    )
+    return jft.Model(
+        lambda x: jnp.interp(points, grid, curve(x)[:, 0]),
+        domain=curve.domain,
+        init=curve.init,
     )
 
 

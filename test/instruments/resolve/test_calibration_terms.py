@@ -12,6 +12,7 @@ from jubik.instruments.resolve.calibration import (
     DICalibration,
     build_bandpass,
     build_delay,
+    build_feed_rotation,
     build_jones_matrices,
     build_leakage,
     jones_axes,
@@ -27,6 +28,7 @@ from jubik.instruments.resolve.parse.calibration import (
 )
 
 from test_di_calibration import fixed
+from test_feed_rotation import no_download, with_tables  # noqa: F401, the fixture
 from test_gain import ANTENNAS, RNG, TIMES, random_latents, random_obs
 
 jax.config.update("jax_enable_x64", True)
@@ -136,22 +138,24 @@ def test_leakage_is_one_on_the_diagonal_and_d_off_it():
 
 
 def test_all_terms_corrupt_the_full_coherency_as_the_matrix_product():
-    obs = random_obs()  # RR and LL
+    obs = with_tables(random_obs())  # RR and LL, antenna positions and field
     config = CalibrationConfig.from_yaml_dict({
         "leakage": LEAKAGE,
         "gain": {"reference_antenna": 0, "phase": {"wiener": {"dt": 10, "intercept": [0.0, 1.0], "deviations": [3.0, 1.0]}}},
         "bandpass": {"log_amplitude": {"mean": ["delta", 0.0], "wiener": {"dt": 1e10, "intercept": [0.0, 0.1], "deviations": [0.1, 0.05]}}},
         "delay": {"reference_antenna": 0, "delay": {"constant": {"prior": ["normal", 0.0, 1e-10]}}},
+        "feed_rotation": {"parallactic_angle": 1, "elevation": 0},
     })  # fmt: skip
     axes = jones_axes(obs)
     sky = RNG.normal(size=(4,) + obs.vis.shape[1:]) + 1j * RNG.normal(size=(4,) + obs.vis.shape[1:])
 
     jones = build_jones_matrices(config, axes)
+    jones.append(build_feed_rotation(config.feed_rotation, obs))
     calibration = DICalibration(obs, jones, fixed(sky, ("RR", "LL", "RL", "LR")))
     x = random_latents(calibration)
 
-    assert [j.name for j in jones] == ["gain", "bandpass", "delay", "leakage"]
-    gain, bandpass, delay, leakage = (
+    assert [j.name for j in jones] == ["gain", "bandpass", "delay", "leakage", "feed_rotation"]
+    gain, bandpass, delay, leakage, rotation = (
         np.broadcast_to(j(x), (j.target.shape[0],) + axes.shape[1:]) for j in jones
     )
     predicted = np.asarray(calibration(x))
@@ -159,10 +163,11 @@ def test_all_terms_corrupt_the_full_coherency_as_the_matrix_product():
         time = list(TIMES).index(obs.time[row])
         for channel in range(obs.nfreq):
 
-            def antenna_matrix(antenna):  # J = G B K D
+            def antenna_matrix(antenna):  # J = G B K D P
                 a = (ANTENNAS.index(antenna), time, channel)
                 diagonal = gain[(..., *a)] * bandpass[(..., *a)] * delay[(..., *a)]
-                return np.diag(diagonal) @ leakage[(..., *a)].reshape(2, 2)
+                leaks = leakage[(..., *a)].reshape(2, 2)
+                return np.diag(diagonal) @ leaks @ np.diag(rotation[(..., *a)])
 
             rr, ll, rl, lr = sky[:, row, channel]
             measured = (

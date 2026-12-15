@@ -43,6 +43,35 @@ def _parse_models(raw: dict, where: str) -> dict:
 class AntennaModelsConfig:
     """The models of one section of a term, e.g. the phase of the gain.
 
+    ```yaml
+    phase:                      # a section, here of the gain
+      wiener: {dt: 30, intercept: [0.0, 1.0], deviations: [10.0, 5.0]}
+      constant: {prior: [normal, 0.0, 1.0]}
+      antennas:                 # optional, replaces the models for single antennas
+        7:                      # antenna id or name
+          wiener: {dt: 30, intercept: [0.0, 1.0], deviations: [30.0, 10.0]}
+    log_amplitude:              # a section with a mean
+      mean: [delta, 0.0]        # required: mean over antennas and the axis, per feed
+      constant: {prior: [normal, 0.0, 0.05]}
+    ```
+
+    Every entry other than `antennas` and `mean` names a registered model, see
+    `register_model`, and gives its parameters. The models add up: above, the
+    phase is a Wiener process plus a constant. Every antenna and feed gets its
+    own copy of every model, with its own latents. Antenna 7 above has a phase
+    that wanders three times as far, and no constant. No model can be called
+    `antennas` or `mean`.
+
+    `mean` is there for what the data cannot see. A factor on the amplitudes
+    of all antennas looks like a fainter sky, and a leakage that all antennas
+    share looks like a polarized sky. A section of a log-amplitude or of a
+    leakage therefore states its mean, one number per feed: `[delta, 0.0]`
+    sets it, which fits a sky with a free flux; a prior such as
+    `[normal, 0.0, 0.1]` learns it as one number, which fits data with a
+    calibrator of known flux. The models then give the deviations from it.
+    A phase or a delay has no `mean`: the same phase on all antennas cancels
+    in every baseline, and the `reference_antenna` of the term fixes it.
+
     Parameters
     ----------
     models: dict[str, object]
@@ -111,6 +140,9 @@ class AmplitudePhaseConfig:
     """A term of the form `exp(log_amplitude + 1j * phase)`: the gain over time,
     the bandpass over frequency.
 
+    A term without `log_amplitude` is phase-only, one without `phase`
+    amplitude-only. One of the two is required.
+
     Parameters
     ----------
     log_amplitude: AntennaModelsConfig | None
@@ -158,21 +190,49 @@ class AmplitudePhaseConfig:
 
 
 class GainConfig(AmplitudePhaseConfig):
-    """The `gain` entry of `calibration`: amplitude and phase over time."""
+    """The `gain` entry of `calibration`: amplitude and phase over time.
+
+    ```yaml
+    gain:
+      reference_antenna: 1      # antenna id or name, its phase is zero
+      log_amplitude:            # optional, see `AntennaModelsConfig`
+        mean: [delta, 0.0]
+        ornstein_uhlenbeck: {mean: 0.0, std: 0.1, correlation_time: 600}
+      phase:                    # optional, radians
+        wiener: {dt: 30, intercept: [0.0, 1.0], deviations: [10.0, 5.0]}
+    ```
+    """
 
     KEY = GAIN_KEY
 
 
 class BandpassConfig(AmplitudePhaseConfig):
     """The `bandpass` entry of `calibration`: amplitude and phase over
-    frequency. A `dt` of a model is a width in Hz."""
+    frequency, constant in time. A `dt` of a model is a width in Hz.
+
+    ```yaml
+    bandpass:
+      reference_antenna: 1
+      log_amplitude:
+        mean: [delta, 0.0]      # next to a gain, the gain has the constant
+        wiener: {dt: 2.0e6, intercept: [0.0, 0.1], deviations: [0.1, 0.05]}
+    ```
+    """
 
     KEY = BANDPASS_KEY
 
 
 @dataclass(frozen=True)
 class DelayConfig:
-    """The `delay` entry of `calibration`.
+    """The `delay` entry of `calibration`: `exp(2j * pi * (nu - nu_ref) * tau)`.
+
+    ```yaml
+    delay:
+      reference_antenna: 1      # antenna id or name, its delay is zero
+      reference_frequency: 1.0e11   # Hz, optional, default: the mean of the frequencies
+      delay:                    # tau in seconds, see `AntennaModelsConfig`
+        constant: {prior: [normal, 0.0, 1.0e-9]}
+    ```
 
     Parameters
     ----------
@@ -222,6 +282,19 @@ class LeakageConfig:
     """The `leakage` entry of `calibration`: the signal of one feed in the
     other, a complex number `d` per antenna and feed that is constant.
 
+    ```yaml
+    leakage:                    # [[1, d_12], [d_21, 1]]
+      real:                     # of d_12 and d_21, see `AntennaModelsConfig`
+        mean: [delta, 0.0]      # required: the leakage all antennas share
+        constant: {prior: [normal, 0.0, 0.05]}
+      imag:
+        mean: [delta, 0.0]
+        constant: {prior: [normal, 0.0, 0.05]}
+    ```
+
+    The leakage mixes the feeds, so the response has to predict all four
+    correlation products: `interferometry_response(..., full_coherency=True)`.
+
     Parameters
     ----------
     real: AntennaModelsConfig
@@ -255,6 +328,20 @@ class LeakageConfig:
 class FeedRotationConfig:
     """The `feed_rotation` entry of `calibration`: how the feeds of an antenna
     turn against the sky while it tracks a source.
+
+    ```yaml
+    feed_rotation:
+      parallactic_angle: 1      # 1 and 0: alt-azimuth mounts
+      elevation: 0
+      receptor_angle: 0.0       # radians, optional
+      antennas:                 # optional, the antennas that differ
+        7: {parallactic_angle: 0}   # one equatorial mount
+    ```
+
+    The term has no models and no latents. It depends on the direction of the
+    field, so it belongs to one observation and is built for each:
+    `build_feed_rotation(config.feed_rotation, observation)`, appended to the
+    list of `build_jones_matrices`.
 
     The angle of the feeds is
 
@@ -333,6 +420,19 @@ class FeedRotationConfig:
 class CalibrationConfig:
     """The `calibration` entry: one config per term, None for a term that is
     not there.
+
+    ```yaml
+    calibration:
+      gain: ...                 # GainConfig
+      bandpass: ...             # BandpassConfig
+      delay: ...                # DelayConfig
+      leakage: ...              # LeakageConfig
+      feed_rotation: ...        # FeedRotationConfig
+    ```
+
+    The Jones matrix of an antenna is `J = G B K D P`: gain, bandpass, delay,
+    leakage, feed rotation, whatever the order of the entries in the YAML. The
+    feed rotation acts first on the signal.
 
     Parameters
     ----------

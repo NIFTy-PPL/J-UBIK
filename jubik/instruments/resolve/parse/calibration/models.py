@@ -15,6 +15,11 @@ from .....parse.models.distributions.distributions import (
 class ConstantConfig:
     """One value for all points.
 
+    ```yaml
+    constant:
+      prior: [normal, 0.0, 0.05]  # the value, any prior of jubik
+    ```
+
     Parameters
     ----------
     prior: ProbabilityConfig
@@ -30,12 +35,20 @@ class ConstantConfig:
 
 @dataclass(frozen=True)
 class WienerConfig:
-    """A random walk from a normal start, on a regular grid of step `dt`.
+    """A random walk from a normal start, on a regular grid of steps of at most `dt`.
+
+    ```yaml
+    wiener:
+      dt: 30                    # largest grid step, in the unit of the axis (s for a gain)
+      intercept: [0.0, 1.0]     # value at the first point: mean, std
+      deviations: [0.5, 0.2]    # wander from the first to the last point: mean, std
+    ```
 
     Parameters
     ----------
     dt: float
-        The step of the grid, in the unit of the points (seconds for a gain).
+        The largest step of the grid, in the unit of the points (seconds for a
+        gain). The grid runs from the first to the last point in equal steps.
     intercept: tuple[float, float]
         Mean and std of the value at the first point.
     deviations: tuple[float, float]
@@ -61,8 +74,67 @@ class WienerConfig:
 
 
 @dataclass(frozen=True)
+class IntegratedWienerConfig:
+    """A smooth curve whose slope is a random walk, on a regular grid of steps
+    of at most `dt`.
+
+    ```yaml
+    integrated_wiener:
+      dt: 30                    # largest grid step, in the unit of the axis (s for a gain)
+      intercept: [0.0, 1.0]     # value at the first point: mean, std
+      slope: [0.0, 1.0e-3]      # rate at the first point, per axis unit: mean, std
+      deviations: [0.5, 0.2]    # off that straight line over the span: mean, std
+    ```
+
+    The value starts at `intercept` with the slope `slope` and leaves the
+    straight line through them by the `deviations` over the span of the
+    points. A phase with a drifting rate is an example.
+
+    Parameters
+    ----------
+    dt: float
+        The largest step of the grid, in the unit of the points (seconds for a
+        gain). The grid runs from the first to the last point in equal steps.
+    intercept: tuple[float, float]
+        Mean and std of the value at the first point.
+    slope: tuple[float, float]
+        Mean and std of the slope at the first point, per unit of the points
+        (radians per second for the phase of a gain).
+    deviations: tuple[float, float]
+        Mean and std of how far the curve leaves the straight line of
+        `intercept` and `slope` from the first to the last point.
+    """
+
+    dt: float
+    intercept: tuple[float, float]
+    slope: tuple[float, float]
+    deviations: tuple[float, float]
+
+    @classmethod
+    def from_yaml_dict(cls, raw: dict) -> "IntegratedWienerConfig":
+        dt = float(raw["dt"])
+        if dt <= 0:
+            raise ValueError(f"integrated_wiener: `dt` must be positive, got {dt}")
+        intercept, slope, deviations = (
+            tuple(float(v) for v in raw[key])
+            for key in ("intercept", "slope", "deviations")
+        )
+        if not len(intercept) == len(slope) == len(deviations) == 2:
+            raise ValueError(
+                "integrated_wiener: `intercept`, `slope` and `deviations` are [mean, std]"
+            )
+        return cls(dt, intercept, slope, deviations)
+
+
+@dataclass(frozen=True)
 class PiecewiseConstantConfig:
     """One independent value per interval of length `dt`: a solution interval.
+
+    ```yaml
+    piecewise_constant:
+      dt: 60                    # interval, in the unit of the axis (s for a gain)
+      prior: [normal, 0.0, 1.0] # every value, independently
+    ```
 
     The intervals start at the first point and are closed on the left. The
     value is constant within an interval and jumps at its edge; the values of
@@ -91,6 +163,13 @@ class PiecewiseConstantConfig:
 @dataclass(frozen=True)
 class OrnsteinUhlenbeckConfig:
     """A stationary process that wanders around `mean` and forgets its past.
+
+    ```yaml
+    ornstein_uhlenbeck:
+      mean: 0.0                 # the value it returns to
+      std: 0.1                  # its scatter at any one point
+      correlation_time: 600     # lag of correlation 1/e, in the unit of the axis
+    ```
 
     The value at one point has the standard deviation `std` around `mean`.
     Two values a lag `t` apart have the correlation `exp(-t / correlation_time)`.

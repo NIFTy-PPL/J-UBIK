@@ -148,16 +148,51 @@ def test_an_antenna_can_have_its_own_models(ramp):
 def test_wiener_starts_at_the_intercept_and_follows_the_walk_between_grid_points():
     config, build = MODELS["wiener"]
     config = config.from_yaml_dict({"dt": 20, "intercept": [0.3, 1.0], "deviations": [2.0, 0.5]})
-    points = np.array([0.0, 10.0, 30.0])  # the grid is 0, 20, 40
+    points = np.array([0.0, 10.0, 30.0])  # the grid is 0, 15, 30: steps of at most dt
 
     model = build(config, points, "w")
     x = random_latents(model)
 
     walk = jft.WienerProcess(
-        x0=(0.3, 1.0), sigma=(2.0 / np.sqrt(40), 0.5 / np.sqrt(40)), dt=20.0, name="w", N_steps=2
+        x0=(0.3, 1.0), sigma=(2.0 / np.sqrt(30), 0.5 / np.sqrt(30)), dt=15.0, name="w", N_steps=2
     )(x)
-    assert_allclose(model(x), [walk[0], (walk[0] + walk[1]) / 2, (walk[1] + walk[2]) / 2])
+    assert_allclose(model(x), [walk[0], walk[0] + (walk[1] - walk[0]) * 10 / 15, walk[2]])
     assert_allclose(walk[0], 0.3 + x["w_x0"])
+
+    # at the start fixed, the last point wanders by the deviation
+    end = jax.jacfwd(lambda steps: model(x | {"w": steps})[-1])(x["w"])
+    deviation = jft.LogNormalPrior(2.0, 0.5, name="w_sigma")(x)
+    assert_allclose(np.sum(end**2), deviation**2)
+
+
+def test_integrated_wiener_leaves_its_line_by_the_deviations_over_the_span():
+    config, build = MODELS["integrated_wiener"]
+    config = config.from_yaml_dict({
+        "dt": 20, "intercept": [0.3, 1.0], "slope": [0.01, 0.002], "deviations": [2.0, 0.5]
+    })  # fmt: skip
+    points = np.array([0.0, 10.0, 30.0])  # the grid is 0, 15, 30: steps of at most dt
+
+    model = build(config, points, "iw")
+    x = random_latents(model)
+
+    value, slope = (config.intercept[0], config.slope[0]) + np.array(
+        (config.intercept[1], config.slope[1])
+    ) * x["iw_x0"]
+    curve = jft.IntegratedWienerProcess(
+        x0=(np.array([0.3, 0.01]), np.array([1.0, 0.002])),
+        sigma=(2.0 / np.sqrt(30**3 / 3), 0.5 / np.sqrt(30**3 / 3)),
+        dt=15.0, name="iw", N_steps=2,
+    )(x)[:, 0]  # fmt: skip
+    assert_allclose(model(x), [curve[0], curve[0] + (curve[1] - curve[0]) * 10 / 15, curve[2]])
+    assert_allclose(model(x)[0], value)
+
+    # at the start fixed, the end value scatters around the line by the deviation
+    end = jax.jacfwd(lambda walk: model(x | {"iw": walk})[-1])(x["iw"])
+    deviation = jft.LogNormalPrior(2.0, 0.5, name="iw_sigma")(x)
+    assert_allclose(np.sum(end**2), deviation**2)
+    assert_allclose(
+        model(x | {"iw": np.zeros(x["iw"].shape)})[-1], value + slope * 30.0, atol=1e-12
+    )
 
 
 def test_piecewise_constant_has_one_value_per_interval_with_points():
@@ -258,6 +293,8 @@ def test_observations_share_a_gain_on_joint_axes():
     # calibrator scans around the target scan, an antenna missing in each
     calibrator = random_obs(TIMES[[0, 2]], [0, 2, 5], freqs=(1e11, 1.1e11))
     target = random_obs(TIMES[[1]], [2, 5, 7], freqs=(1.1e11, 1.2e11))
+    # one hand only, channels high to low: reads the L gain, keeps its channel order
+    left = random_obs(TIMES[[1]], [0, 5, 7], freqs=(1.2e11, 1e11), polarizations=("LL",))
     config = CalibrationConfig.from_yaml_dict({
         "gain": {
             "log_amplitude": {"mean": ["delta", 0.0], "constant": {"prior": ["normal", 0.0, 0.1]}},
@@ -265,9 +302,9 @@ def test_observations_share_a_gain_on_joint_axes():
         }
     })  # fmt: skip
 
-    axes = jones_axes([calibrator, target])
+    axes = jones_axes([calibrator, target, left])
     (gain_model,) = build_jones_matrices(config, axes)
-    # an effect over the three frequencies of the two observations
+    # an effect over the three frequencies of the observations
     bandpass = RNG.normal(size=(1, 1, 1, 3)) + 1j * RNG.normal(size=(1, 1, 1, 3))
     bandpass_model = JonesMatrix(
         lambda x: bandpass, axes=axes, name="bandpass", domain={}, init=lambda key: {}
@@ -278,7 +315,8 @@ def test_observations_share_a_gain_on_joint_axes():
     assert_allclose(axes.frequencies, [1e11, 1.1e11, 1.2e11])
     x = random_latents(gain_model)
     gain = np.asarray(gain_model(x))  # (feed, antenna, time, 1), one process
-    for obs in (calibrator, target):
+    assert axes.feeds == ("R", "L") and not np.allclose(gain[0], gain[1])
+    for obs in (calibrator, target, left):
         # an effect of this observation alone, without `axes`: on its own axes
         scale = RNG.normal(size=(1, 3, 1, 1))
         own = jft.Model(lambda x, scale=scale: scale, domain={}, init=lambda key: {})
@@ -286,7 +324,8 @@ def test_observations_share_a_gain_on_joint_axes():
         calibration = DICalibration(obs, [gain_model, bandpass_model, own], sky)
         assert calibration.domain == gain_model.domain  # the same latents
         channels = np.searchsorted(axes.frequencies, obs.freq)
-        antenna_effect = gain * bandpass[..., channels]
+        feeds = [axes.feeds.index(label[0]) for label in obs.polarization_labels]
+        antenna_effect = gain[feeds] * bandpass[..., channels]
         antenna_effect[:, np.isin(ANTENNAS, jones_axes(obs).antennas)] *= scale
         time = np.searchsorted(TIMES, obs.time)
         j1, j2 = (
