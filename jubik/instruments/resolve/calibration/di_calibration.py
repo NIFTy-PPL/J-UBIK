@@ -150,7 +150,7 @@ class DICalibration(jft.Model):
     Leakage on data with the parallel hands only, RR and LL; the response also
     predicts RL and LR:
 
-    >>> response = interferometry_response(obs, grid, backend, full_coherency=True)
+    >>> response = interferometry_response(obs, grid, backend, sky_key="sky", full_coherency=True)
     >>> vis = DICalibration(obs, [leakage, gain], response)
     """
 
