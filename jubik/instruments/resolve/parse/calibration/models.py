@@ -128,36 +128,38 @@ class IntegratedWienerConfig:
 
 @dataclass(frozen=True)
 class PiecewiseConstantConfig:
-    """One independent value per interval of length `dt`: a solution interval.
+    """One independent value per interval of length `every`: a solution interval.
 
     ```yaml
     piecewise_constant:
-      dt: 60                    # interval, in the unit of the axis (s for a gain)
+      every: 60                 # interval length, in the unit of the axis (s for a gain)
       prior: [normal, 0.0, 1.0] # every value, independently
     ```
 
-    The intervals start at the first point and are closed on the left. The
-    value is constant within an interval and jumps at its edge; the values of
-    different intervals are independent.
+    The axis is cut into intervals of length `every`, counted from its first
+    point: `[0, every)`, `[every, 2 every)`, ... For a term shared by several
+    observations that is the first point of all of them. The value is constant
+    within an interval and jumps at its edge; the values of different intervals
+    are independent. An interval without points gets no value.
 
     Parameters
     ----------
-    dt: float
+    every: float
         The length of an interval, in the unit of the points (seconds for a
-        gain).
+        gain, Hz for a bandpass).
     prior: ProbabilityConfig
         The prior of every value, e.g. `[normal, 0.0, 1.0]`.
     """
 
-    dt: float
+    every: float
     prior: ProbabilityConfig
 
     @classmethod
     def from_yaml_dict(cls, raw: dict) -> "PiecewiseConstantConfig":
-        dt = float(raw["dt"])
-        if dt <= 0:
-            raise ValueError(f"piecewise_constant: `dt` must be positive, got {dt}")
-        return cls(dt=dt, prior=prior_config_factory(raw["prior"]))
+        every = float(raw["every"])
+        if every <= 0:
+            raise ValueError(f"piecewise_constant: `every` must be positive, got {every}")
+        return cls(every=every, prior=prior_config_factory(raw["prior"]))
 
 
 @dataclass(frozen=True)

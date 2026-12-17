@@ -44,7 +44,7 @@ matrix product in `CalibrationConfig`. A section of a term, such as the
 The built-in models, each documented in its config class in `models.py`:
 
 - `constant`: one value.
-- `piecewise_constant`: one independent value per interval `dt`, a solution
+- `piecewise_constant`: one independent value per interval `every`, a solution
   interval.
 - `wiener`: a random walk, neighbouring times are tied together.
 - `integrated_wiener`: a smooth curve whose slope is a random walk, e.g. a

@@ -9,7 +9,6 @@ To add a model, write its config in `parse/calibration/models.py` and its builde
 here, and register the builder with `register_model`.
 """
 
-import jax
 import jax.numpy as jnp
 import nifty.re as jft
 import numpy as np
@@ -92,7 +91,7 @@ def build_piecewise_constant(
 ):
     # the intervals without points get no latent
     intervals, interval_of_point = np.unique(
-        np.floor(points / config.dt), return_inverse=True
+        np.floor(points / config.every), return_inverse=True
     )
     values = build_parametric_prior_from_prior_config(
         prefix, config.prior, shape=intervals.shape, as_model=True
@@ -106,17 +105,20 @@ def build_piecewise_constant(
 def build_ornstein_uhlenbeck(
     config: OrnsteinUhlenbeckConfig, points: np.ndarray, prefix: str
 ):
-    # exact at the points, however far apart: the deviation from the mean
-    # decays by `decay` from one point to the next and gains `kick * xi`
-    decay = np.exp(-np.diff(points, prepend=points[0]) / config.correlation_time)
-    kick = config.std * np.sqrt(1.0 - decay**2)
-    decay[0], kick[0] = 0.0, config.std  # the first point starts stationary
-
-    def chain(first, second):  # two steps in a row are one step
-        return second[0] * first[0], second[0] * first[1] + second[1]
-
-    def process(x):
-        _, deviation = jax.lax.associative_scan(chain, (decay, kick * x[prefix]))
-        return config.mean + deviation
-
-    return jft.Model(process, domain={prefix: jft.ShapeWithDtype(points.shape)})
+    if len(points) == 1:  # nifty's process needs a step, one point is its start
+        name = f"{prefix}_x0"
+        return jft.Model(
+            lambda x: config.mean + config.std * x[name][None],
+            domain={name: jft.ShapeWithDtype(())},
+        )
+    # one step per gap, so exact at the points however far apart; without `x0`
+    # the first point is drawn from the stationary distribution
+    walk = jft.OrnsteinUhlenbeckProcess(
+        sigma=config.std,
+        gamma=1.0 / config.correlation_time,
+        dt=np.diff(points),
+        name=prefix,
+    )
+    return jft.Model(
+        lambda x: config.mean + walk(x), domain=walk.domain, init=walk.init
+    )

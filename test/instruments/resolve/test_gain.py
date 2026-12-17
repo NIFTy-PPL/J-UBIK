@@ -6,6 +6,7 @@ import jax
 import nifty.re as jft
 import numpy as np
 import pytest
+from jax.flatten_util import ravel_pytree
 from numpy.testing import assert_allclose
 
 import jubik as ju
@@ -197,7 +198,7 @@ def test_integrated_wiener_leaves_its_line_by_the_deviations_over_the_span():
 
 def test_piecewise_constant_has_one_value_per_interval_with_points():
     config, build = MODELS["piecewise_constant"]
-    config = config.from_yaml_dict({"dt": 60, "prior": ["normal", 0.5, 2.0]})
+    config = config.from_yaml_dict({"every": 60, "prior": ["normal", 0.5, 2.0]})
     points = np.array([0.0, 30.0, 59.0, 60.0, 200.0, 239.0])  # no point in [120, 180)
 
     model = build(config, points, "p")
@@ -207,18 +208,20 @@ def test_piecewise_constant_has_one_value_per_interval_with_points():
     assert_allclose(model(x), (0.5 + 2.0 * x["p"])[[0, 0, 0, 1, 2, 2]])
 
 
-def test_ornstein_uhlenbeck_has_the_covariance_of_the_process_at_uneven_points():
+@pytest.mark.parametrize("points", [[0.0, 5.0, 20.0, 300.0, 310.0], [0.0]])
+def test_ornstein_uhlenbeck_has_the_covariance_of_the_process_at_uneven_points(points):
     config, build = MODELS["ornstein_uhlenbeck"]
     config = config.from_yaml_dict({"mean": 0.3, "std": 2.0, "correlation_time": 50.0})
-    points = np.array([0.0, 5.0, 20.0, 300.0, 310.0])
+    points = np.array(points)
 
     model = build(config, points, "ou")
 
     # the model is `mean + matrix @ xi`, so its covariance is `matrix @ matrix.T`
-    zero = {"ou": np.zeros(points.shape)}
-    matrix = jax.jacfwd(lambda xi: model({"ou": xi}))(zero["ou"])
+    latents = jax.tree.map(np.zeros_like, model.init(jax.random.PRNGKey(0)))
+    zero, unravel = ravel_pytree(latents)
+    matrix = jax.jacfwd(lambda xi: model(unravel(xi)))(zero)
     lag = np.abs(points[:, None] - points[None, :])
-    assert_allclose(model(zero), 0.3)
+    assert_allclose(model(latents), 0.3)
     assert_allclose(matrix @ matrix.T, 2.0**2 * np.exp(-lag / 50.0), atol=1e-12)
 
 
@@ -229,13 +232,15 @@ def test_the_models_stack_over_feeds_and_antennas():
             "mean": ["delta", 0.0],
             "ornstein_uhlenbeck": {"mean": 0.0, "std": 0.1, "correlation_time": 20},
         },
-        "phase": {"piecewise_constant": {"dt": 15, "prior": ["normal", 0.0, 1.0]}},
+        "phase": {"piecewise_constant": {"every": 15, "prior": ["normal", 0.0, 1.0]}},
     })  # fmt: skip
 
     gain = build_gain(config, jones_axes(obs))
     x = random_latents(gain)
 
-    assert x["gain_log_amplitude_ornstein_uhlenbeck"].shape == (2, 4, len(TIMES))
+    # one step per gap between times, and the start
+    assert x["gain_log_amplitude_ornstein_uhlenbeck"].shape == (2, 4, len(TIMES) - 1)
+    assert x["gain_log_amplitude_ornstein_uhlenbeck_x0"].shape == (2, 4)
     assert x["gain_phase_piecewise_constant"].shape == (2, 4, 2)  # 0 and 10 s, then 30 s
     phase = x["gain_phase_piecewise_constant"][..., [0, 0, 1]]
     assert_allclose(np.angle(gain(x)[..., 0]), np.angle(np.exp(1j * phase)))
@@ -351,8 +356,8 @@ def test_misfits_raise():
         GainConfig.from_yaml_dict({"reference_antenna": 0})
     with pytest.raises(ValueError, match="log_amplitude.*phase"):
         GainConfig.from_yaml_dict({"phase": constant, "bandpass": {}})
-    with pytest.raises(ValueError, match="`dt` must be positive"):
-        GainConfig.from_yaml_dict({"phase": {"piecewise_constant": {"dt": 0, "prior": 1}}})
+    with pytest.raises(ValueError, match="`every` must be positive"):
+        GainConfig.from_yaml_dict({"phase": {"piecewise_constant": {"every": 0, "prior": 1}}})
     with pytest.raises(ValueError, match="`std` and `correlation_time` must be positive"):
         GainConfig.from_yaml_dict(
             {"phase": {"ornstein_uhlenbeck": {"mean": 0, "std": 1, "correlation_time": -1}}}

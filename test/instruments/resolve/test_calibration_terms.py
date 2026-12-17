@@ -43,7 +43,7 @@ def test_bandpass_is_exp_of_amplitude_and_phase_over_frequency():
         "reference_antenna": 5,
         "log_amplitude": {"mean": ["delta", 0.0], **CONSTANT},
         # intervals of 20 GHz: the first two channels share a value
-        "phase": {"piecewise_constant": {"dt": 2e10, "prior": ["normal", 0.0, 1.0]}},
+        "phase": {"piecewise_constant": {"every": 2e10, "prior": ["normal", 0.0, 1.0]}},
     })  # fmt: skip
 
     bandpass = build_bandpass(config, jones_axes(obs))
