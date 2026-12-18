@@ -1,4 +1,5 @@
 import logging
+import tracemalloc
 
 import jax
 import numpy as np
@@ -199,3 +200,35 @@ def test_a_row_too_long_only_at_a_channel_spectral_removes_is_kept():
 
     assert new.nrow == obs.nrow and new.freq.tolist() == [FREQ]
     rve.interferometry_response(new, grid(), SETTINGS)
+
+
+def test_a_selection_without_channels_has_nothing_beyond_nyquist():
+    # A band the file does not cover leaves no channels, shape (npol, nrow, 0).
+    obs = observation(long_row=(0, -400))
+    empty = {"spectral": {"min": 2 * FREQ, "max": 3 * FREQ}}
+    new = modify_observation(grid(), obs, modify_of(empty))
+    assert new.freq.size == 0
+    assert not uv_beyond_nyquist(new, grid()).any()
+    rve.interferometry_response(new, grid(), SETTINGS)
+
+
+def test_the_rule_allocates_per_row_not_per_visibility():
+    obs = generate_random_obs(
+        np.linspace(FREQ, 2 * FREQ, 64),
+        2000,
+        [-100, 100],
+        [0, 0],
+        ju.polarization.PolarizationType(("I",)),
+        rng=np.random.default_rng(7),
+    )
+    outer = tracemalloc.is_tracing()  # e.g. PYTHONTRACEMALLOC=1
+    tracemalloc.start()
+    tracemalloc.reset_peak()
+    before, _ = tracemalloc.get_traced_memory()
+    try:
+        uv_beyond_nyquist(obs, two_freqs())
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        if not outer:
+            tracemalloc.stop()
+    assert peak - before < obs.weight.nbytes / 4

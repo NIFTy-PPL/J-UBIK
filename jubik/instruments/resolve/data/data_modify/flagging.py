@@ -3,6 +3,7 @@ from astropy import units as u
 from nifty.re import logger
 
 from .....grid import Grid
+from ...conventions import OBSERVATION_FREQ_UNIT, OBSERVATION_UVW_UNIT
 from ...parse.data.data_modify.flagging import BeyondNyquist, FlagWeights
 from ..observation import Observation
 
@@ -112,8 +113,15 @@ def flag_weights(obs: Observation, setting: FlagWeights | None) -> Observation:
 def _uv_in_wavelengths(observation: Observation) -> np.ndarray:
     """``|u|``, ``|v|`` of each row in wavelengths at its highest frequency
     with a weight > 0, 0 for a row without any weight; shape ``(n_rows, 2)``."""
-    weighted = (observation.weight > 0).any(axis=0)
-    return (np.abs(observation.effective_uvw()[:2]) * weighted).max(axis=2).T
+    # One channel at a time, so no array of shape (n_rows, n_channels) is built.
+    freq = np.abs(observation.freq)
+    top = np.zeros(observation.nrow)
+    for channel in np.argsort(freq):  # ascending: the highest weighted one wins
+        top[(observation.weight[:, :, channel] > 0).any(axis=0)] = freq[channel]
+    per_length = (top * OBSERVATION_FREQ_UNIT).to_value(
+        1 / OBSERVATION_UVW_UNIT, equivalencies=u.spectral()
+    )
+    return np.abs(observation.uvw[:, :2]) * per_length[:, None]
 
 
 def uv_beyond_nyquist(observation: Observation, grid: Grid) -> np.ndarray:
