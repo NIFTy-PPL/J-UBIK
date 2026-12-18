@@ -1,4 +1,7 @@
+import jax.numpy as jnp
 import pytest
+from nifty.re.conjugate_gradient import _cg
+from nifty.re.optimize import _newton_cg
 
 from jubik.minimization_parser import (
     get_config_value, get_range_index, _delta_logic, n_samples_factory,
@@ -33,6 +36,38 @@ config = {
         'domain_keys': [['point_estimate_a'], None]
     }
 }
+
+
+def _with_samples(**samples):
+    return {**config, "samples": {**config["samples"], **samples}}
+
+
+def _inner_cg_runs(cfg, cg_kwargs=None):
+    """(iterations, final residual 1-norm) of every inner CG when NIFTy's
+    Newton-CG minimizes a quadratic with the parsed nonlinear-update kwargs,
+    optionally with `cg_kwargs` in place of the parsed ones."""
+    diag = jnp.linspace(1.0, 100.0, 50)
+    b = jnp.ones(50)
+    runs = []
+
+    def recording_cg(mat, j, **kwargs):
+        res = _cg(mat, j, **kwargs)
+        runs.append((res.nit, float(jnp.sum(jnp.abs(mat(res.x) - j)))))
+        return res
+
+    minimize_kwargs = nonlinearly_update_kwargs_factory(cfg, cfg["delta"])(0)[
+        "minimize_kwargs"
+    ]
+    if cg_kwargs is not None:
+        minimize_kwargs = {**minimize_kwargs, "cg_kwargs": cg_kwargs}
+    _newton_cg(
+        lambda x: 0.5 * jnp.vdot(x, diag * x) - jnp.vdot(b, x),
+        jnp.zeros(50),
+        hessp=lambda x, v: diag * v,
+        cg=recording_cg,
+        **minimize_kwargs,
+    )
+    return runs
 
 
 class TestMinimizationParser:
@@ -127,6 +162,58 @@ class TestMinimizationParser:
         assert kwargs['minimize_kwargs']['name'] == 'nonlin sampling'
         assert kwargs['minimize_kwargs']['xtol'] == 1.e-6
         assert kwargs['minimize_kwargs']['maxiter'] == 35
+
+    def test_nonlin_cg_tol_unset_keeps_kwargs(self):
+        nonlin_kwargs = nonlinearly_update_kwargs_factory(config, config["delta"])
+        assert nonlin_kwargs(0) == {
+            "minimize_kwargs": {
+                "name": "nonlin sampling",
+                "xtol": 1.0e-5,
+                "miniter": None,
+                "maxiter": 25,
+                "cg_kwargs": {
+                    "name": "nonlin_cg",
+                    "absdelta": None,
+                    "tol": None,
+                    "atol": None,
+                    "miniter": None,
+                    "maxiter": None,
+                },
+            }
+        }
+
+    def test_nonlin_cg_tol_and_atol_set_the_inner_cg_stop(self):
+        cfg = _with_samples(
+            nonlin_cg_tol=[None, 1.0e-4],
+            nonlin_cg_atol=[1.0e-2, None],
+            nonlin_cg_maxiter=3000,
+        )
+        nonlin_kwargs = nonlinearly_update_kwargs_factory(cfg, cfg["delta"])
+        # resnorm and absdelta None; the unset one of tol/atol is left out
+        stop = dict(
+            name="nonlin_cg", absdelta=None, miniter=None, maxiter=3000, resnorm=None
+        )
+        cg_kwargs = [
+            nonlin_kwargs(it)["minimize_kwargs"]["cg_kwargs"] for it in (0, 11)
+        ]
+        assert cg_kwargs == [{**stop, "atol": 1.0e-2}, {**stop, "tol": 1.0e-4}]
+
+    @pytest.mark.parametrize("key", ["nonlin_cg_tol", "nonlin_cg_atol"])
+    def test_nonlin_cg_tol_with_absdelta_raises(self, key):
+        cfg = _with_samples(**{key: 1.0e-4}, nonlin_cg_absdelta=0.1)
+        with pytest.raises(ValueError, match="nonlin_cg_absdelta"):
+            nonlinearly_update_kwargs_factory(cfg, cfg["delta"])
+
+    def test_nonlin_cg_tol_stops_the_inner_cg_like_nifty(self):
+        runs = _inner_cg_runs(_with_samples(nonlin_cg_tol=1.0e-3))
+        nifty = {"resnorm": None, "absdelta": None, "tol": 1.0e-3}
+        assert runs == _inner_cg_runs(config, cg_kwargs=nifty)
+        # NIFTy's own energy stop would act from Newton step 3 here (step 2's
+        # previous energy is 0.0, which `_newton_cg` treats as unset)
+        assert len(runs) > 2
+        # NIFTy's forcing term stops the first inner CG below 0.5 * |g|_1 = 25
+        # after its 6-iteration minimum, far above 1e-3 * |g|_1
+        assert runs[0][1] <= 1.0e-3 * 50.0 < _inner_cg_runs(config)[0][1]
 
     def test_kl_kwargs_factory(self):
         kl_kwargs = kl_kwargs_factory(config, config['delta'], 10)
