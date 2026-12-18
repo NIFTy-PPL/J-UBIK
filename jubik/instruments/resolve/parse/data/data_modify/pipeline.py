@@ -36,6 +36,7 @@ class ObservationModifyConfig:
     restrict_to_stokes_I: bool
     average_to_stokes_I: bool
     flag_weights: FlagWeights | None
+    drop_beyond_nyquist: bool
 
     @classmethod
     def from_yaml_dict(cls, data_cfg: dict) -> "ObservationModifyConfig":
@@ -70,6 +71,10 @@ class ObservationModifyConfig:
             - flag_weights: dict | None
                 Flag visibilities whose weights lie outside
                 `[min, max]`, e.g. `dict(min=1e-12, max=1e12)`.
+            - drop_beyond_nyquist: bool
+                Drop the rows beyond the Nyquist frequency of the sky grid,
+                see `drop_beyond_nyquist`. Default False: such a row makes
+                `interferometry_response` raise.
         """
 
         tb = data_cfg.get("time_bins")
@@ -99,6 +104,7 @@ class ObservationModifyConfig:
         average_to_stokes_I = data_cfg.get("average_to_stokes_I", False)
 
         flag_weights = FlagWeights.from_yaml_dict(data_cfg.get("flag_weights"))
+        drop_beyond_nyquist = data_cfg.get("drop_beyond_nyquist", False)
 
         return ObservationModifyConfig(
             time_bins=tb,
@@ -110,5 +116,6 @@ class ObservationModifyConfig:
             restrict_to_stokes_I=restrict_to_stokes_I,
             average_to_stokes_I=average_to_stokes_I,
             flag_weights=flag_weights,
+            drop_beyond_nyquist=drop_beyond_nyquist,
         )
 

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import astropy.units as u
 from nifty.re import logger
 
-from .....color import Color
+from .....grid import Grid
 from ...parse.data.data_loading import DataFile
 from ...parse.data.data_modify import ObservationModifyConfig
 from ...parse.data.data_modify.flagging import FlagWeights
@@ -14,7 +14,7 @@ from ...parse.data.data_modify.visibility_subset import SelectSubset
 from ...parse.data.data_modify.weights import SystematicErrorBudget
 from ...conventions import OBSERVATION_FREQ_UNIT
 from ..observation import Observation
-from .flagging import flag_weights
+from .flagging import drop_beyond_nyquist, flag_weights
 from .frequency import (
     exclude_frequency_ranges,
     freq_average_by_fdom_and_n_freq_chunks,
@@ -54,6 +54,9 @@ class ObservationModify:
         Average the data to Stokes I.
     flag_weights: FlagWeights | None
         Flag visibilities whose weights lie outside a range.
+    drop_beyond_nyquist: bool
+        Drop the rows beyond the Nyquist frequency of the sky grid, see
+        `drop_beyond_nyquist`.
     """
 
     time_bins: int | None
@@ -67,6 +70,7 @@ class ObservationModify:
     restrict_to_stokes_I: bool
     average_to_stokes_I: bool
     flag_weights: FlagWeights | None
+    drop_beyond_nyquist: bool
 
 
 def build_observation_modify(
@@ -100,13 +104,14 @@ def build_observation_modify(
         restrict_to_stokes_I=config.restrict_to_stokes_I,
         average_to_stokes_I=config.average_to_stokes_I,
         flag_weights=config.flag_weights,
+        drop_beyond_nyquist=config.drop_beyond_nyquist,
     )
 
 
 
 
 def modify_observation(
-    sky_frequencies: Color,
+    sky_grid: Grid,
     obs: Observation,
     modify: ObservationModify,
 ) -> Observation:
@@ -117,14 +122,18 @@ def modify_observation(
 
     Parameters
     ----------
-    sky_frequencies: Color
-        The frequencies of the sky model. They are converted to the unit in
-        which the observation frequencies are stored (Hz).
+    sky_grid: Grid
+        The grid of the sky model. Its frequencies set the frequency
+        selection and averaging (converted to the unit in which the
+        observation frequencies are stored, Hz), its pixel size the Nyquist
+        check.
     obs: Observation
         The observation to be modified
     modify: ObservationModify
         The model for the modification, see `ObservationModify`.
     """
+
+    sky_frequencies = sky_grid.spectral
 
     # Masking
     obs = flag_weights(obs, modify.flag_weights)
@@ -180,5 +189,9 @@ def modify_observation(
         obs = to_double_precision(obs)
 
     obs = shift_phase_center(obs, modify.shift)
+
+    # Last, so that the check sees the final frequencies and rows.
+    if modify.drop_beyond_nyquist:
+        obs = drop_beyond_nyquist(obs, sky_grid)
 
     return obs

@@ -1,8 +1,19 @@
 import numpy as np
+from astropy import units as u
 from nifty.re import logger
 
+from .....grid import Grid
+from ...conventions import OBSERVATION_FREQ_UNIT, OBSERVATION_UVW_UNIT
 from ...parse.data.data_modify.flagging import FlagWeights
 from ..observation import Observation
+
+__all__ = [
+    "flag_baseline",
+    "flag_station",
+    "flag_weights",
+    "check_nyquist",
+    "drop_beyond_nyquist",
+]
 
 
 def flag_baseline(
@@ -105,3 +116,87 @@ def flag_weights(obs: Observation, setting: FlagWeights | None) -> Observation:
         obs.freq,
         auxiliary_tables=obs._auxiliary_tables,
     )
+
+
+def _uv_in_wavelengths(observation: Observation) -> np.ndarray:
+    """``|u|``, ``|v|`` of each row in wavelengths at its highest frequency
+    with a weight > 0, 0 for a row without any weight; shape ``(n_rows, 2)``."""
+    # One channel at a time, so no array of shape (n_rows, n_channels) is built.
+    freq = np.abs(observation.freq)
+    top = np.zeros(observation.nrow)
+    for channel in np.argsort(freq):  # ascending: the highest weighted one wins
+        top[(observation.weight[:, :, channel] > 0).any(axis=0)] = freq[channel]
+    per_length = (top * OBSERVATION_FREQ_UNIT).to_value(
+        1 / OBSERVATION_UVW_UNIT, equivalencies=u.spectral()
+    )
+    return np.abs(observation.uvw[:, :2]) * per_length[:, None]
+
+
+def _nyquist_violation(
+    observation: Observation, grid: Grid
+) -> tuple[np.ndarray, np.ndarray, str] | None:
+    """Per-row uv in wavelengths, beyond-Nyquist mask, and error message;
+    returns None if every weighted row lies within the Nyquist frequency."""
+    pixel = grid.spatial.pixel_scales_xy.to_value(u.rad)
+    nyquist = 1 / (2 * pixel)
+    uv = _uv_in_wavelengths(observation)
+    beyond = (uv > nyquist).any(axis=1)
+    if not beyond.any():
+        return None
+    extent = uv[beyond].max(axis=0)
+    axis = int(np.argmax(extent / nyquist))
+    needed = (1 / (2 * extent[axis]) * u.rad).to_value(u.mas)
+    message = (
+        f"Longest |{'uv'[axis]}| baseline {extent[axis]:.4g} wavelengths exceeds "
+        f"the grid's Nyquist frequency {nyquist[axis]:.4g} wavelengths "
+        f"({beyond.sum()} of {observation.nrow} rows); pixel "
+        f"{(pixel[axis] * u.rad).to_value(u.mas):.4g} mas, the baseline needs "
+        f"{needed:.4g} mas or less, else the NUFFT folds it onto a shorter spacing"
+    )
+    return uv, beyond, message
+
+
+def check_nyquist(observation: Observation, grid: Grid) -> None:
+    """Raise `ValueError` if a weighted baseline of `observation` lies beyond
+    the Nyquist frequency of the pixels of `grid`.
+
+    The NUFFT response is periodic in uv with period 1 / pixel, so a baseline
+    beyond the Nyquist frequency 1 / (2 pixel) folds onto a shorter spacing
+    and returns a wrong visibility without warning. A row is beyond Nyquist
+    when, at its highest frequency with a weight > 0, ``|u| > 1 / (2 dx)`` or
+    ``|v| > 1 / (2 dy)`` in wavelengths, with ``dx``, ``dy`` the pixel sizes in
+    radians. As in `interferometry_response`, u pairs with the x (RA) pixel
+    size and v with the y (Dec) pixel size. Flagged channels and rows carry
+    no information and are skipped.
+    """
+    violation = _nyquist_violation(observation, grid)
+    if violation is not None:
+        raise ValueError(violation[2])
+
+
+def drop_beyond_nyquist(observation: Observation, grid: Grid) -> Observation:
+    """Remove the rows of `observation` whose weighted baseline lies beyond
+    the Nyquist frequency of the pixels of `grid`, see `check_nyquist`.
+
+    Logs a warning with the number of dropped rows and the longest kept
+    weighted baseline; raises `ValueError` if every row would be dropped.
+    The removed rows are exactly those `check_nyquist` in
+    `interferometry_response` rejects.
+    """
+    violation = _nyquist_violation(observation, grid)
+    if violation is None:
+        return observation
+    uv, beyond, message = violation
+    if beyond.all():
+        raise ValueError(
+            "Dropping the rows beyond the Nyquist frequency would remove all rows "
+            f"of the observation. {message}"
+        )
+
+    kept_uv = uv[~beyond].max(axis=0)  # flagged rows are 0 here
+    logger.warning(
+        f"Dropping {beyond.sum()} of {observation.nrow} rows beyond the grid's "
+        f"Nyquist frequency; longest kept |u|, |v| is "
+        f"{kept_uv[0]:.4g}, {kept_uv[1]:.4g} wavelengths"
+    )
+    return observation[~beyond]

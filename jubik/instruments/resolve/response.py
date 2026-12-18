@@ -30,6 +30,7 @@ from .conventions import (
     RESPONSE_SPATIAL_UNIT,
     RESPONSE_SPECTRAL_UNIT,
 )
+from .data.data_modify.flagging import check_nyquist
 from .data.data_modify.frequency import restrict_by_freq
 from .data.data_modify.time import restrict_by_time
 from .data.observation import Observation
@@ -162,13 +163,16 @@ def interferometry_response(
     Raises
     ------
     ValueError
-        If the beam does not have the shape of the grid.
+        If the beam does not have the shape of the grid, or if a weighted
+        baseline lies beyond the Nyquist frequency of the pixels of
+        `sky_grid`, see `check_nyquist`.
     """
     if beam is not None and tuple(beam.shape) != tuple(sky_grid.shape):
         raise ValueError(
             f"beam {tuple(beam.shape)} needs the shape of the grid "
             f"{tuple(sky_grid.shape)}"
         )
+    check_nyquist(observation, sky_grid)
 
     n_pol = len(sky_grid.polarization)
 
