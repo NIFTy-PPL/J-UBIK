@@ -35,6 +35,7 @@ jax.config.update("jax_enable_x64", True)
 
 FREQS = np.array([1.0e11, 1.1e11, 1.3e11])
 CONSTANT = {"constant": {"prior": ["normal", 0.0, 0.1]}}
+WIENER = {"dt": 15, "intercept": [0.0, 1.0], "deviations": [1.0, 0.5]}
 
 
 def test_bandpass_is_exp_of_amplitude_and_phase_over_frequency():
@@ -114,9 +115,10 @@ def test_gain_bandpass_and_delay_on_the_axes_of_two_spectral_windows():
 
 
 LEAKAGE = {
-    "real": {"mean": ["delta", 0.0], "constant": {"prior": ["normal", 0.0, 0.05]}},
-    "imag": {"mean": ["normal", 0.01, 0.02], "constant": {"prior": ["normal", 0.0, 0.05]}},
-}  # fmt: skip
+    "mean": ["normal", 0.01, 0.02],
+    "constant": {"prior": ["normal", 0.0, 0.05]},
+    "antennas": {ANTENNAS[2]: {"constant": {"prior": ["normal", 0.0, 0.2]}}},
+}
 
 
 def test_leakage_is_one_on_the_diagonal_and_d_off_it():
@@ -129,12 +131,18 @@ def test_leakage_is_one_on_the_diagonal_and_d_off_it():
     assert leakage.target.shape == (4, len(ANTENNAS), 1, 1)
     one, d_12, d_21, also_one = leakage(x)[..., 0, 0]
     assert_allclose([one, also_one], 1.0)
-    # the latents hold d_12 then d_21, as deviations from the mean over the antennas
-    real = 0.05 * x["leakage_real_constant"]
-    imag = 0.05 * x["leakage_imag_constant"]
-    real -= real.mean(axis=1, keepdims=True)  # set to zero
-    imag += -imag.mean(axis=1, keepdims=True) + 0.01 + 0.02 * x["leakage_imag_mean"][:, None]
-    assert_allclose([d_12, d_21], real + 1j * imag)
+    # the latents hold d_12 then d_21, as deviations from the mean over the antennas;
+    # both parts use the same config, each with its own latents
+    shared = np.delete(np.arange(len(ANTENNAS)), 2)
+    parts = []
+    for key in ("real", "imag"):
+        part = np.empty((2, len(ANTENNAS), 1))
+        part[:, shared, 0] = 0.05 * x[f"leakage_{key}_constant"]
+        part[:, [2], 0] = 0.2 * x[f"leakage_{key}_{ANTENNAS[2]}_constant"]
+        mean = 0.01 + 0.02 * x[f"leakage_{key}_mean"]
+        parts.append(part - part.mean(axis=1, keepdims=True) + mean[:, None, None])
+    assert not np.allclose(parts[0], parts[1])
+    assert_allclose([d_12, d_21], (parts[0] + 1j * parts[1])[..., 0])
 
 
 def test_all_terms_corrupt_the_full_coherency_as_the_matrix_product():
@@ -208,10 +216,12 @@ def test_misfits_raise():
         DelayConfig.from_yaml_dict({"reference_antenna": 0})
     with pytest.raises(ValueError, match="calibration.delay takes"):
         DelayConfig.from_yaml_dict({"delay": CONSTANT, "phase": CONSTANT})
-    with pytest.raises(ValueError, match="calibration.leakage takes `real` and `imag`"):
-        LeakageConfig.from_yaml_dict({"real": LEAKAGE["real"]})
-    with pytest.raises(ValueError, match="leakage.imag needs `mean`"):
-        LeakageConfig.from_yaml_dict({"real": LEAKAGE["real"], "imag": CONSTANT})
+    with pytest.raises(ValueError, match=r"calibration.leakage takes the model `constant` only"):
+        LeakageConfig.from_yaml_dict({"mean": ["delta", 0.0], "wiener": WIENER})
+    with pytest.raises(ValueError, match=r"takes the model `constant` only, got \['constant', 'wiener'\]"):
+        LeakageConfig.from_yaml_dict(LEAKAGE | {"antennas": {7: {"wiener": WIENER}}})
+    with pytest.raises(ValueError, match="calibration.leakage needs `mean`"):
+        LeakageConfig.from_yaml_dict(CONSTANT)
     with pytest.raises(ValueError, match="the leakage mixes two feeds"):
         one_feed = random_obs(polarizations=("RR",))
         build_leakage(LeakageConfig.from_yaml_dict(LEAKAGE), jones_axes(one_feed))

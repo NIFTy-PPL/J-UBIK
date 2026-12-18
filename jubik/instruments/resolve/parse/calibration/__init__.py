@@ -22,13 +22,9 @@ calibration:
     reference_antenna: 1
     delay:                          # tau in seconds
       constant: {prior: [normal, 0.0, 1.0e-9]}
-  leakage:
-    real:
-      mean: [delta, 0.0]
-      constant: {prior: [normal, 0.0, 0.05]}
-    imag:
-      mean: [delta, 0.0]
-      constant: {prior: [normal, 0.0, 0.05]}
+  leakage:                          # d = real + i imag, both parts alike
+    mean: [delta, 0.0]
+    constant: {prior: [normal, 0.0, 0.05]}
   feed_rotation:
     parallactic_angle: 1            # 1 and 0: alt-azimuth mounts
     elevation: 0

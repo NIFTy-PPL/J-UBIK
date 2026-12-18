@@ -30,8 +30,8 @@ def build_leakage(
     Parameters
     ----------
     config: LeakageConfig
-        The models of the real and of the imaginary part of `d_12` and
-        `d_21`, and their means over the antennas.
+        The mean over the antennas and the constant of each antenna, used for
+        the real and for the imaginary part of `d_12` and `d_21` alike.
     axes: JonesAxes
         The feeds and the antennas. The leakage needs both feeds.
     prefix: str
@@ -55,8 +55,8 @@ def build_leakage(
         raise ValueError(f"the leakage mixes two feeds, the data hold {axes.feeds}")
     # one point: constant in time; the feed axis of the models is (d_12, d_21)
     real, imag = (
-        build_antenna_models(section, axes, np.zeros(1), f"{prefix}_{key}")
-        for section, key in ((config.real, REAL_KEY), (config.imag, IMAG_KEY))
+        build_antenna_models(config.models, axes, np.zeros(1), f"{prefix}_{key}")
+        for key in (REAL_KEY, IMAG_KEY)
     )
 
     def leakage(x):  # (2, n_antenna, 1) -> (4, n_antenna, 1, 1)

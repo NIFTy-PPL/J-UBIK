@@ -27,6 +27,7 @@ ELEVATION_KEY = "elevation"
 RECEPTOR_ANGLE_KEY = "receptor_angle"
 REAL_KEY = "real"
 IMAG_KEY = "imag"
+CONSTANT_KEY = "constant"
 
 
 def _parse_models(raw: dict, where: str) -> dict:
@@ -284,27 +285,34 @@ class LeakageConfig:
 
     ```yaml
     leakage:                    # [[1, d_12], [d_21, 1]]
-      real:                     # of d_12 and d_21, see `AntennaModelsConfig`
-        mean: [delta, 0.0]      # required: the leakage all antennas share
-        constant: {prior: [normal, 0.0, 0.05]}
-      imag:
-        mean: [delta, 0.0]
-        constant: {prior: [normal, 0.0, 0.05]}
+      mean: [delta, 0.0]        # required: the leakage all antennas share
+      constant: {prior: [normal, 0.0, 0.05]}  # each antenna's own leakage
+      antennas:                 # optional, replaces `constant` for single antennas
+        7: {constant: {prior: [normal, 0.0, 0.2]}}
     ```
+
+    `d` is built as `real + 1j * imag`, and the entries hold for both parts:
+    each part of each antenna and feed gets its own latents, with the same
+    prior. A leakage is a few percent and can be zero, where a phase has no
+    meaning; in real and imaginary parts zero is an ordinary point, a normal
+    prior on both is a circular complex Gaussian, and the cross hands are
+    close to linear in them. Because `mean` holds for both parts, a set mean
+    `[delta, m]` is `m + 1j * m`.
+
+    The leakage has one value for all times and frequencies, so `constant` is
+    its only model.
 
     The leakage mixes the feeds, so the response has to predict all four
     correlation products: `interferometry_response(..., full_coherency=True)`.
 
     Parameters
     ----------
-    real: AntennaModelsConfig
-        The models of the real part of `d`, and its mean over the antennas.
-    imag: AntennaModelsConfig
-        The same for the imaginary part.
+    models: AntennaModelsConfig
+        The `mean` over the antennas and the `constant` of each antenna, for
+        the real and for the imaginary part of `d` alike.
     """
 
-    real: AntennaModelsConfig
-    imag: AntennaModelsConfig
+    models: AntennaModelsConfig
 
     @classmethod
     def from_yaml_dict(cls, raw: dict) -> "LeakageConfig":
@@ -313,15 +321,17 @@ class LeakageConfig:
         Raises
         ------
         ValueError
-            If a key is unknown, or `real` or `imag` is missing.
+            If `mean` is missing, or a model other than `constant` is named.
         """
         where = f"calibration.{LEAKAGE_KEY}"
-        if set(raw) != {REAL_KEY, IMAG_KEY}:
-            raise ValueError(f"{where} takes `{REAL_KEY}` and `{IMAG_KEY}`, got {sorted(raw)}")
-        return cls(*(
-            AntennaModelsConfig.from_yaml_dict(raw[key], f"{where}.{key}", has_mean=True)
-            for key in (REAL_KEY, IMAG_KEY)
-        ))  # fmt: skip
+        models = AntennaModelsConfig.from_yaml_dict(raw, where, has_mean=True)
+        named = set(models.models).union(*models.antennas.values())
+        if named - {CONSTANT_KEY}:
+            raise ValueError(
+                f"{where} takes the model `{CONSTANT_KEY}` only, got {sorted(named)}: "
+                "the leakage has one value for all times and frequencies"
+            )
+        return cls(models)
 
 
 @dataclass(frozen=True)
