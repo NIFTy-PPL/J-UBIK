@@ -10,15 +10,15 @@ from numpy.testing import assert_allclose
 
 import jubik as ju
 import jubik.instruments.resolve as rve
-from jubik.instruments.resolve.data.data_modify.flagging import uv_beyond_nyquist
+from jubik.instruments.resolve.data.data_modify.flagging import (
+    check_nyquist,
+    drop_beyond_nyquist,
+)
 from jubik.instruments.resolve.data.data_modify.pipeline import (
     build_observation_modify,
     modify_observation,
 )
 from jubik.instruments.resolve.parse.data import DataLoading
-from jubik.instruments.resolve.parse.data.data_modify.flagging import (
-    BeyondNyquist,
-)
 from jubik.instruments.resolve.parse.data.data_modify.pipeline import (
     ObservationModifyConfig,
 )
@@ -140,17 +140,19 @@ def modify_of(cfg):
     )
 
 
-def test_raise_is_the_default():
+def test_drop_beyond_nyquist_defaults_to_false():
     obs = observation(long_row=(0, -400))
-    assert ObservationModifyConfig.from_yaml_dict({}).beyond_nyquist == BeyondNyquist()
+    assert ObservationModifyConfig.from_yaml_dict({}).drop_beyond_nyquist is False
+    assert (
+        ObservationModifyConfig.from_yaml_dict(
+            {"drop_beyond_nyquist": True}
+        ).drop_beyond_nyquist
+        is True
+    )
+    unchanged = modify_observation(grid(), obs, modify_of({}))
+    assert unchanged.nrow == obs.nrow
     with pytest.raises(ValueError, match="Nyquist"):
-        modify_observation(grid(), obs, modify_of({}))
-
-
-def test_unknown_values_fail_at_parse():
-    assert BeyondNyquist.from_yaml_dict("drop") == BeyondNyquist(drop=True)
-    with pytest.raises(ValueError, match="beyond_nyquist"):
-        ObservationModifyConfig.from_yaml_dict({"beyond_nyquist": "fold"})
+        rve.interferometry_response(unchanged, grid(), SETTINGS)
 
 
 def test_drop_keeps_exactly_the_rows_the_guard_accepts(caplog):
@@ -170,13 +172,12 @@ def test_drop_keeps_exactly_the_rows_the_guard_accepts(caplog):
         obs.freq,
         None,
     )
-    assert np.flatnonzero(uv_beyond_nyquist(obs, two_freqs())).tolist() == [5, 8]
 
     logger.addHandler(caplog.handler)
     try:
         with caplog.at_level(logging.WARNING, logger=logger.name):
             new = modify_observation(
-                two_freqs(), obs, modify_of({"beyond_nyquist": "drop"})
+                two_freqs(), obs, modify_of({"drop_beyond_nyquist": True})
             )
     finally:
         logger.removeHandler(caplog.handler)
@@ -184,20 +185,43 @@ def test_drop_keeps_exactly_the_rows_the_guard_accepts(caplog):
     kept = [i for i in range(obs.nrow) if i not in (5, 8)]
     assert_allclose(new.uvw, obs.uvw[kept])
     assert "Dropping 2 of 20 rows" in caplog.text
-    assert "longest kept baseline is 0.4 km" in caplog.text
+    # Row 7 (200 m at 1 GHz -> 667.1 wavelengths) sets the longest kept |v|;
+    # flagged row 6 (400 m) does not count.
+    assert "667.1 wavelengths" in caplog.text
     rve.interferometry_response(new, two_freqs(), SETTINGS)
+
+
+def test_dropping_all_rows_raises():
+    obs = observation()
+    uvw = np.full_like(obs.uvw, 0.0)
+    uvw[:, 1] = 400.0
+    all_beyond = rve.Observation(
+        rve.AntennaPositions(uvw),
+        obs.vis,
+        obs.weight,
+        obs.legacy_polarization,
+        obs.freq,
+        None,
+    )
+    with pytest.raises(ValueError, match="remove all rows"):
+        drop_beyond_nyquist(all_beyond, grid())
 
 
 def test_a_row_too_long_only_at_a_channel_spectral_removes_is_kept():
     # 200 m is 667 wavelengths at 1 GHz and 1334 at 2 GHz; `spectral` removes
-    # the 2 GHz channel before the check.
+    # the 2 GHz channel before `drop_beyond_nyquist` runs.
     obs = observation((FREQ, 2 * FREQ), long_row=(0, 200))
-    restricted = {"spectral": {"min": 0.5 * FREQ, "max": 1.5 * FREQ}}
+    restricted = {
+        "spectral": {"min": 0.5 * FREQ, "max": 1.5 * FREQ},
+        "drop_beyond_nyquist": True,
+    }
 
-    with pytest.raises(ValueError, match="Nyquist"):
-        modify_observation(two_freqs(), obs, modify_of({}))
+    dropped = modify_observation(
+        two_freqs(), obs, modify_of({"drop_beyond_nyquist": True})
+    )
+    assert dropped.nrow == obs.nrow - 1
+
     new = modify_observation(two_freqs(), obs, modify_of(restricted))
-
     assert new.nrow == obs.nrow and new.freq.tolist() == [FREQ]
     rve.interferometry_response(new, grid(), SETTINGS)
 
@@ -205,10 +229,14 @@ def test_a_row_too_long_only_at_a_channel_spectral_removes_is_kept():
 def test_a_selection_without_channels_has_nothing_beyond_nyquist():
     # A band the file does not cover leaves no channels, shape (npol, nrow, 0).
     obs = observation(long_row=(0, -400))
-    empty = {"spectral": {"min": 2 * FREQ, "max": 3 * FREQ}}
+    empty = {
+        "spectral": {"min": 2 * FREQ, "max": 3 * FREQ},
+        "drop_beyond_nyquist": True,
+    }
     new = modify_observation(grid(), obs, modify_of(empty))
     assert new.freq.size == 0
-    assert not uv_beyond_nyquist(new, grid()).any()
+    assert new.nrow == obs.nrow
+    check_nyquist(new, grid())
     rve.interferometry_response(new, grid(), SETTINGS)
 
 
@@ -226,9 +254,26 @@ def test_the_rule_allocates_per_row_not_per_visibility():
     tracemalloc.reset_peak()
     before, _ = tracemalloc.get_traced_memory()
     try:
-        uv_beyond_nyquist(obs, two_freqs())
+        check_nyquist(obs, two_freqs())
         _, peak = tracemalloc.get_traced_memory()
     finally:
         if not outer:
             tracemalloc.stop()
     assert peak - before < obs.weight.nbytes / 4
+
+
+def test_flagging_exports_do_not_leak_imports():
+    from jubik.instruments.resolve.data.data_modify import flagging
+
+    expected = {
+        "flag_baseline",
+        "flag_station",
+        "flag_weights",
+        "check_nyquist",
+        "drop_beyond_nyquist",
+    }
+    assert set(flagging.__all__) == expected
+    for name in expected:
+        assert hasattr(rve.data, name)
+    for leaked in ("Grid", "OBSERVATION_UVW_UNIT"):
+        assert not hasattr(rve.data, leaked)

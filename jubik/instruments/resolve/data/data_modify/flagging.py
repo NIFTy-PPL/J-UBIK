@@ -4,8 +4,16 @@ from nifty.re import logger
 
 from .....grid import Grid
 from ...conventions import OBSERVATION_FREQ_UNIT, OBSERVATION_UVW_UNIT
-from ...parse.data.data_modify.flagging import BeyondNyquist, FlagWeights
+from ...parse.data.data_modify.flagging import FlagWeights
 from ..observation import Observation
+
+__all__ = [
+    "flag_baseline",
+    "flag_station",
+    "flag_weights",
+    "check_nyquist",
+    "drop_beyond_nyquist",
+]
 
 
 def flag_baseline(
@@ -124,8 +132,33 @@ def _uv_in_wavelengths(observation: Observation) -> np.ndarray:
     return np.abs(observation.uvw[:, :2]) * per_length[:, None]
 
 
-def uv_beyond_nyquist(observation: Observation, grid: Grid) -> np.ndarray:
-    """Rows of `observation` with a baseline the pixels of `grid` cannot sample.
+def _nyquist_violation(
+    observation: Observation, grid: Grid
+) -> tuple[np.ndarray, np.ndarray, str] | None:
+    """Per-row uv in wavelengths, beyond-Nyquist mask, and error message;
+    returns None if every weighted row lies within the Nyquist frequency."""
+    pixel = grid.spatial.pixel_scales_xy.to_value(u.rad)
+    nyquist = 1 / (2 * pixel)
+    uv = _uv_in_wavelengths(observation)
+    beyond = (uv > nyquist).any(axis=1)
+    if not beyond.any():
+        return None
+    extent = uv[beyond].max(axis=0)
+    axis = int(np.argmax(extent / nyquist))
+    needed = (1 / (2 * extent[axis]) * u.rad).to_value(u.mas)
+    message = (
+        f"Longest |{'uv'[axis]}| baseline {extent[axis]:.4g} wavelengths exceeds "
+        f"the grid's Nyquist frequency {nyquist[axis]:.4g} wavelengths "
+        f"({beyond.sum()} of {observation.nrow} rows); pixel "
+        f"{(pixel[axis] * u.rad).to_value(u.mas):.4g} mas, the baseline needs "
+        f"{needed:.4g} mas or less, else the NUFFT folds it onto a shorter spacing"
+    )
+    return uv, beyond, message
+
+
+def check_nyquist(observation: Observation, grid: Grid) -> None:
+    """Raise `ValueError` if a weighted baseline of `observation` lies beyond
+    the Nyquist frequency of the pixels of `grid`.
 
     The NUFFT response is periodic in uv with period 1 / pixel, so a baseline
     beyond the Nyquist frequency 1 / (2 pixel) folds onto a shorter spacing
@@ -135,56 +168,35 @@ def uv_beyond_nyquist(observation: Observation, grid: Grid) -> np.ndarray:
     radians. As in `interferometry_response`, u pairs with the x (RA) pixel
     size and v with the y (Dec) pixel size. Flagged channels and rows carry
     no information and are skipped.
-
-    Returns
-    -------
-    numpy.ndarray of bool, shape ``(n_rows,)``
     """
-    pixel = grid.spatial.pixel_scales_xy.to_value(u.rad)
-    return (_uv_in_wavelengths(observation) > 1 / (2 * pixel)).any(axis=1)
+    violation = _nyquist_violation(observation, grid)
+    if violation is not None:
+        raise ValueError(violation[2])
 
 
-def nyquist_message(observation: Observation, grid: Grid) -> str:
-    """Describe the longest baseline beyond the Nyquist frequency of `grid`,
-    see `uv_beyond_nyquist`; `observation` needs at least one such row."""
-    pixel = grid.spatial.pixel_scales_xy.to_value(u.rad)
-    beyond = uv_beyond_nyquist(observation, grid)
-    extent = _uv_in_wavelengths(observation)[beyond].max(axis=0)
-    axis = np.argmax(extent * pixel)
-    needed = (1 / (2 * extent[axis]) * u.rad).to_value(u.mas)
-    return (
-        f"Longest |{'uv'[axis]}| baseline {extent[axis]:.4g} wavelengths exceeds "
-        f"the grid's Nyquist frequency {1 / (2 * pixel[axis]):.4g} wavelengths "
-        f"({beyond.sum()} of {observation.nrow} rows); pixel "
-        f"{(pixel[axis] * u.rad).to_value(u.mas):.4g} mas, the baseline needs "
-        f"{needed:.4g} mas or less, else the NUFFT folds it onto a shorter spacing"
-    )
+def drop_beyond_nyquist(observation: Observation, grid: Grid) -> Observation:
+    """Remove the rows of `observation` whose weighted baseline lies beyond
+    the Nyquist frequency of the pixels of `grid`, see `check_nyquist`.
 
-
-def restrict_to_nyquist(
-    observation: Observation, grid: Grid, setting: BeyondNyquist
-) -> Observation:
-    """Apply the `beyond_nyquist` setting of a data block to `observation`.
-
-    The rows `uv_beyond_nyquist` marks raise a `ValueError`, or with
-    `setting.drop` are removed and a warning is logged. The removed rows are
-    exactly those the check in `interferometry_response` rejects.
+    Logs a warning with the number of dropped rows and the longest kept
+    weighted baseline; raises `ValueError` if every row would be dropped.
+    The removed rows are exactly those `check_nyquist` in
+    `interferometry_response` rejects.
     """
-    beyond = uv_beyond_nyquist(observation, grid)
-    if not beyond.any():
+    violation = _nyquist_violation(observation, grid)
+    if violation is None:
         return observation
-    if not setting.drop:
-        raise ValueError(nyquist_message(observation, grid))
+    uv, beyond, message = violation
     if beyond.all():
         raise ValueError(
             "Dropping the rows beyond the Nyquist frequency would remove all rows "
-            f"of the observation. {nyquist_message(observation, grid)}"
+            f"of the observation. {message}"
         )
 
-    kept = observation[~beyond]
-    longest = np.linalg.norm(kept.uvw[:, :2], axis=1).max()
+    kept_uv = uv[~beyond].max(axis=0)  # flagged rows are 0 here
     logger.warning(
         f"Dropping {beyond.sum()} of {observation.nrow} rows beyond the grid's "
-        f"Nyquist frequency, the longest kept baseline is {longest / 1e3:.3g} km"
+        f"Nyquist frequency; longest kept |u|, |v| is "
+        f"{kept_uv[0]:.4g}, {kept_uv[1]:.4g} wavelengths"
     )
-    return kept
+    return observation[~beyond]
