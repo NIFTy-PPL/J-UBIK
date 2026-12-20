@@ -1,4 +1,5 @@
 import re
+from types import SimpleNamespace
 
 import jax
 import jax.numpy as jnp
@@ -12,6 +13,7 @@ import jubik as ju
 import jubik.instruments.resolve as rve
 from jubik.instruments.resolve.conventions import RESPONSE_SPATIAL_UNIT
 from jubik.instruments.resolve.response import (
+    _coherency_products,
     dtype_float2complex,
     interferometry_response_ducc,
     interferometry_response_finufft,
@@ -265,6 +267,46 @@ def test_response_StokesI(freqs):
     vis_expected = np.ones(obs.vis.shape, dtype=jnp.complex128)
     assert_allclose(vis_ducc, vis_expected)
     assert_allclose(vis_finufft, vis_expected)
+
+
+def test_full_coherency_adds_the_missing_products_of_the_feeds():
+    def products(labels, full_coherency=False):
+        return _coherency_products(SimpleNamespace(polarization_labels=labels), full_coherency)
+
+    assert products(("LL", "RR")) == ("LL", "RR")
+    assert products(("LL", "RR"), True) == ("LL", "RR", "RL", "LR")
+    assert products(("XX", "YY"), True) == ("XX", "YY", "XY", "YX")
+    full = ("RR", "RL", "LR", "LL")
+    assert products(full, True) == full
+    assert products(("RR",), True) == ("RR",)
+    assert products(("I",), True) == ("I",)
+    with pytest.raises(ValueError, match="no feeds"):
+        products(("I", "Q"), True)
+
+
+@pmp("pol_channels", (("LL", "RR"), ("XX", "YY")))
+def test_response_full_coherency_adds_the_cross_hands(pol_channels):
+    freqs = np.array([1e9, 1.3e9])
+    grid, obs, _, _ = setup_grid_obs_response(("I", "Q", "U", "V"), pol_channels, freqs)
+    settings = rve.parse.FinufftSettings(epsilon=1e-9)
+    sky = jnp.asarray(np.random.default_rng(1).normal(size=grid.shape))
+
+    data = rve.interferometry_response(obs, grid, settings)(sky)
+    response = rve.interferometry_response(obs, grid, settings, full_coherency=True)
+    full = response(sky)
+
+    labels = response.polarization_labels
+    assert labels[:2] == pol_channels
+    assert full.shape == (4,) + obs.vis.shape[1:]
+    assert_allclose(full[:2], data)
+    # the cross hands are the response of an observation that stores them
+    cross = labels[2:]
+    pol_type = ju.polarization.PolarizationType(cross)
+    vis = np.zeros((2,) + obs.vis.shape[1:], obs.vis.dtype)
+    cross_obs = rve.Observation(
+        obs.antenna_positions, vis, np.ones(vis.shape), pol_type.get_legacy_polarization(), obs.freq
+    )
+    assert_allclose(full[2:], rve.interferometry_response(cross_obs, grid, settings)(sky))
 
 
 def make_binned_grid(spectral):
